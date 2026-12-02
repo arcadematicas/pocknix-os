@@ -44,6 +44,8 @@ FPS you want without wasting battery.
 
 🌀 **Fans.** Live temperatures and RPM, and curves you draw with your finger. Over time it learns
 how hot each game runs and suggests a curve made for it.
+Fans that report only a percentage show that reading instead of RPM.
+Each profile keeps its custom curve when you switch modes and restores it when you return to Custom.
 
 🎨 **Display.** One-tap color modes (Native, Cinema, Vivid, Comfort) or fine tuning if you like to
 tinker, an OLED look for LCD screens, scheduled night mode and HDR where the panel supports it.
@@ -61,6 +63,11 @@ metrics show up, where and in what colors.
 🚀 **Launch options.** Each game's launch options turned into toggles with a plain explanation.
 FSR4, HDR, scaling and more, but only what your Proton version supports.
 
+🎮 **Upscalers.** A star marks the tested mode and model for that game and device, even when you select others. On Steam Deck LCD, for example, it marks OptiScaler for Deep Rock Galactic and DLL for Resident Evil Requiem.
+When applicable, the game-menu hint appears above Activate.
+Pick an installed game to configure upscaling and frame generation. The list
+also recognizes games installed in other Steam library folders.
+
 🧹 **Cleanup.** See how much space your games' Shader Cache and prefixes take up and get it back in
 a moment.
 
@@ -68,10 +75,16 @@ a moment.
 that keeps going while you play. More on it below.
 
 ✨ **Themes.** Change how Steam looks from top to bottom with themes you install and update right
-from Panel. Themes in early access show an Early label and install from their zip.
+from Panel. Themes in early access show an Early label and install from their zip. Compatible themes can show your handheld model on screen.
 
 🎮 **Controllers.** Button remapping that works with Handheld Daemon and InputPlumber. Still
 in beta.
+
+🟪 **Accessories.** If your Steam Machine wears the JSAUX PIXEL faceplate, Panel runs it with
+nothing else to install: clocks, animated art, the cover and stats of the game you're playing,
+your city's weather, a pet that reacts to what you do and a drawing mode to make and animate your
+own art with the controller. Animations play on the display by themselves, so its memory barely
+gets touched. Experimental.
 
 🧩 **Your way.** Reorder and hide tabs, build your own views and pick an accent color. Everything
 works with the controller, and updates show up on their own in the quick access menu.
@@ -79,7 +92,11 @@ works with the controller, and updates show up on their own in the quick access 
 ## 📺 Ambient
 
 Put your photos, your videos or your games' art behind Home, and let a game's soundtrack play or
-its trailer show when you land on it.
+its trailer show when you land on it, and pick which of the two leads. If the covers are hard to read,
+blur or darken the background, or add a vignette, as much as you like.
+
+If you chose to keep a theme’s background, **Show mine anyway** lets Ambient take it back for
+Panel while keeping your images and settings.
 
 It's also a player for everything: your music, radio from around the world on a map, YouTube,
 Twitch or TV channels from M3U lists. Queue it up, pick repeat or shuffle and take it into your game
@@ -105,8 +122,9 @@ top one.
 
 Panel is coming to Windows in early access, as an Xbox Game Bar widget and as an app. Themes already
 work in Steam Big Picture just like on Linux, with no CSS Loader: install, enable and tweak them from
-Panel itself. The other sections show what your device reports and will open up over time. If
-something doesn't work as you expected, you can send me a report from Settings.
+Panel itself. The other sections show what your device reports and will open up over time. In
+Themes you pick the look of Panel itself: Glass, Instrument or Editorial. If something doesn't work as
+you expected, you can send me a report from Settings.
 
 ## 🕹️ Devices
 
@@ -117,6 +135,17 @@ AYN Odin 3, AYN Odin 2 Portal, Retroid Pocket 5, Retroid Pocket Nova and Anberni
 Many more have received support too: OneXFly Apex, GPD Win 5, GPD Win Mini, AOKZOE A1X, MSI Claw A8, MSI Claw 8 EX AI+,
 OneXPlayer X2 Mini Pro and quite a few others, even desktop PCs, the Steam Machine and the PS5 running Linux. If
 your device isn't on the list, Panel looks at what it can control on it and shows you that.
+
+On Linux, Panel recognizes the **AYANEO FLIP 1S DS** and displays fan RPM when the
+kernel exposes it through `ayaneo_ec`. TDP control starts enabled on a fresh install.
+Updates preserve the saved TDP setting. Use one TDP manager at a time. Auto-TDP
+and low-battery TDP hold have independent settings. Hold is inactive while Auto-TDP is active.
+Panel uses unmodified RyzenAdj and caps its STAPM, fast PPT and slow PPT targets
+at 25 W on battery and AC. It saves the exact limits it reads before taking
+control and can restore them even above 25 W. If the power source changes or
+cannot be confirmed, Panel does not write the saved limits until the original
+power source is confirmed again. This restores a snapshot, not factory defaults.
+CPU, GPU and fan controls remain with the system or your existing tools.
 
 ## 📦 Installation
 
@@ -141,6 +170,11 @@ If you have a device I don't, your reports are what help me polish it the most.
 
 Panel learns from how you play to fine-tune its suggestions, but all of it stays on your device. You
 can turn it off or wipe it anytime from Settings.
+
+If you put the weather scene on the JSAUX PIXEL display, Panel asks Open-Meteo for the weather in
+the city you pick. That's the only thing that leaves your device, and only while that scene is on.
+If you press "Use my location" while picking a city, Panel asks ipwho.is for a rough city based on
+your IP, just that once.
 
 > [!WARNING]
 > Panel runs with root permissions and changes power, thermal and firmware settings. It's built to
