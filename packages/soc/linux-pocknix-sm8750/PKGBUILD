@@ -31,7 +31,9 @@ pkgver=7.2.15
 # pkgrel 14 (2/12): cap de auriculares (armada PR #834): con el compander del WCD939x la
 # ganancia de PA no manda y el volumen util es el digital del RX macro; 2606 lo limita a 84
 # (0 dB) en la Odin 3 / Portal, y el UCM lo expone como "HP Digital Playback Volume".
-pkgrel=14
+# pkgrel 15 (4/12): cierre de audio por perfiles (HiFi-Headphones), SSP/class-H y 2114/2115/
+# 2161; base suspend-safe (0620-0624/2170/2171 fuera) y 0090/0091 pendientes de validar.
+pkgrel=15
 pkgdesc="SM8750 kernel (stock ${pkgver} + ROCKNIX patch stack, SoC board dtbs) — packaged from 'make kernel' output"
 arch=('aarch64')
 url="https://github.com/shuuri-labs/pocknix-os"
