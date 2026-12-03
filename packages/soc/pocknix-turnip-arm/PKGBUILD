@@ -3,7 +3,7 @@
 # Counterpart of pocknix-turnip-x86; same per-SoC tuning contract as packages/soc/mesa.
 pkgname=pocknix-turnip-arm
 pkgver=20261202
-pkgrel=1
+pkgrel=2
 pkgdesc="Pinned aarch64 Turnip builds for per-game Mesa selection (SoC-tuned)"
 arch=('aarch64')
 url="https://www.mesa3d.org/"
@@ -23,7 +23,7 @@ options=(!lto)
 # mergeado el 30/11). El resto de series no lo lleva; el devel es el que se prueba.
 _develcommit=be1c90639d6b4df6cb4a131fa41a26818ad682f5
 # The series mesa itself ships comes from its vk-arm payload; pinning mesa's pkgver here = file conflict.
-_versions=('25.0.7' '25.1.9' '25.2.8' '25.3.6' '26.0.8' '26.1.6' '26.3.1' '27.0.0devel')
+_versions=('25.0.7' '25.1.9' '25.2.8' '25.3.6' '26.0.8' '26.1.6' '27.0.0devel')
 source=('0001-c11-threads-fix-build-on-c23.patch'
         '0019-tu-ir3-assume-speculatable-loads.patch'
         'https://archive.mesa3d.org/mesa-25.0.7.tar.xz'
@@ -32,7 +32,6 @@ source=('0001-c11-threads-fix-build-on-c23.patch'
         'https://archive.mesa3d.org/mesa-25.3.6.tar.xz'
         'https://archive.mesa3d.org/mesa-26.0.8.tar.xz'
         'https://archive.mesa3d.org/mesa-26.1.6.tar.xz'
-        'https://archive.mesa3d.org/mesa-26.3.1.tar.xz'
         "https://gitlab.freedesktop.org/mesa/mesa/-/archive/${_develcommit}/mesa-${_develcommit}.tar.gz")
 sha256sums=('SKIP'
             'SKIP'
@@ -42,7 +41,6 @@ sha256sums=('SKIP'
             '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206'
             'caf1c0061a68e88dfa74967a7e780c0e85d65b6c4e334cd69095a5dc54ad78bc'
             '5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606'
-            '4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
             '746fb3d48e2854b491e48efd5745349fbba7d5dd728c223185e0854fe304f6f7')
 
 # The devel snapshot extracts to mesa-<commit>, releases to mesa-<ver>; RC tarballs keep the
