@@ -4,6 +4,7 @@ Plugin upstream: https://github.com/Hooandee/panel-de-control
 
 ## Versión vendida
 
+- **v0.102.0** (release `panel-de-control-v0.102.0`, publicada el 2026-12-02), re-vendorizada el 04/12 desde `Panel.de.Control.zip`; parche ARM MAKO rebasado a `mako.py` 0.102.0 (upstream ya va por Renderer 5.5.0 x86; en ARM se mantiene 5.0.0).
 - **v0.101.1** (release `panel-de-control-v0.101.1`, publicada el 2026-12-01; commit `a6075eb`
   del 02/12), re-vendorizada el 02/12 desde `Panel.de.Control.zip`. Sin delta propio de
   `hdr=True` (upstream ya lo trae); el parche ARM de MAKO se ha rebasado al nuevo `mako.py`.

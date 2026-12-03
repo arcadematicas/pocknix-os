@@ -66,6 +66,7 @@ explicación. FSR4, HDR, escalado y compañía, pero solo lo que tu versión de 
 Una estrella marca el modo y el modelo probados para ese juego y equipo, aunque elijas otros. Por ejemplo, en Steam Deck LCD marca OptiScaler en Deep Rock Galactic y DLL en Resident Evil Requiem.
 Cuando aplica, la ficha indica qué elegir en el juego justo encima de Activar.
 La lista también reconoce juegos instalados en otras bibliotecas de Steam.
+Si falta parte de la instalación de Lossless Scaling, «Reparar» conserva el perfil del juego.
 
 🧹 **Limpieza.** Descubre cuánto ocupan la Shader Cache y los prefijos de tus juegos y recupera
 espacio en un momento.
@@ -165,6 +166,7 @@ Si algo no va bien o echas algo en falta, lo más rápido es contármelo desde e
 **Ajustes → Enviar un reporte**. Puedes mandar un problema o una idea, y Panel adjunta solo la
 información técnica de tu equipo que necesito para entenderlo, sin nada personal. También puedes
 abrir un [issue](https://github.com/Hooandee/panel-de-control/issues) aquí en GitHub.
+Al describirlo, puedes elegir el área afectada, incluida **UI / Interfaz**.
 
 Si tienes un equipo que yo no tengo, tus reportes son lo que más me ayuda a pulirlo.
 

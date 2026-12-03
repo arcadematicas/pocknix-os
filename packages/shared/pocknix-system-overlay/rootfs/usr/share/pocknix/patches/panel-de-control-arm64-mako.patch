@@ -30,14 +30,14 @@
  FG_MODES = ("quality", "balanced", "performance", "extra-performance")
  DEFAULTS = {"enabled": True, "engine": 4, "mode": "fixed", "multiplier": 2, "target_fps": 120,
              "max_multiplier": 3, "flow": "quality", "flow_scale": 0.75, "fg_mode": "balanced", "performance": False,
-             "scaling_enabled": False, "scaling_factor": 1.5, "scaling_sharpness": 0.8}
+             "scaling_enabled": False, "scaling_factor": 1.5, "scaling_sharpness": 0.8, "hdr": False}
 +if _arm():
 +    DEFAULTS["engine"] = 5
 +
  LOG = logging.getLogger(__name__)
  MAX_JSON = 128 * 1024
- 
-@@ -192,9 +217,11 @@
+ MAX_PROBE = 64 * 1024
+@@ -270,9 +295,11 @@
              return state, self.prefix, PAYLOAD, VERSION
          if not isinstance(state.get('v5'), dict):
              state['v5'] = {}
@@ -50,8 +50,8 @@
          if profile.get('engine') in (4, 5):
              return profile['engine']
          # Paused profiles written before they recorded their engine: MAKO 5 configs name their model.
-@@ -212,15 +239,15 @@
-     def status(self):
+@@ -291,15 +318,15 @@
+         screen_hdr = self._display_hdr()
          with self._lock:
              state = self._state()
 -            installed = self._installed(state)
@@ -69,16 +69,16 @@
              profiles = {}
              for key, value in list(state['profiles'].items())[:256]:
                  if not isinstance(value, dict) or not re.fullmatch(r'[0-9]{1,20}', key):
-@@ -235,7 +262,7 @@
-                   'version': state['v5'].get('version', VERSION5) if installed5 else None}
+@@ -316,7 +343,7 @@
              return {'installed': installed, 'ready': reason is None, 'reason': reason, 'v5': v5,
+                     'foreign_hdr': hdr_source is not None, 'foreign_hdr_source': hdr_source, 'display_hdr': screen_hdr,
                      'notice_dismissed': state.get('notice_dismissed') is True,
 -                    'supported': supported, 'spatial_ready': supported and (installed or installed5), 'dll': bool(dll), 'version': state.get('version', VERSION) if installed else None,
 +                    'supported': supported, 'spatial_ready': supported and (installed or installed5), 'dll': bool(dll), 'version': (state['v5'].get('version', VERSION5) if _arm() else state.get('version', VERSION)) if installed else None,
                      'foreign': (self.home / '.local/bin/mako-run').exists() or (self.home / '.local/bin/mako-launch').exists(),
                      'profiles': profiles}
  
-@@ -258,10 +285,13 @@
+@@ -428,10 +455,13 @@
              return self.status()
  
      def install(self, cache, progress=None, cancelled=None, *, asset=None, version=None, before_commit=None, line=4, require_installed=False):
@@ -94,7 +94,7 @@
              raise MakoError('mako_arch')
          with self._lock:
              state = self._state()
-@@ -300,11 +330,21 @@
+@@ -470,11 +500,21 @@
              backup = staging.with_name(staging.name + "-previous")
              try:
                  found = set()
@@ -117,7 +117,7 @@
                          if name not in payload:
                              continue
                          if name in found or not member.isfile() or not 0 < member.size <= 64 * 1024 * 1024:
-@@ -480,7 +520,7 @@
+@@ -648,7 +688,7 @@
                      self._event(state, 'remove', appid)
                      self._persist_files(changes, state)
                      return {'env': {}, 'wrappers': [], 'profile': None}

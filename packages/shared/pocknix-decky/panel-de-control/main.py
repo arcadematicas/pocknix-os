@@ -273,9 +273,9 @@ _SUPPORT_SECTIONS: dict[str, tuple[tuple[str, tuple[str, ...] | None], ...]] = {
     "ambient": (("_support_ambient_state", None),),
     "accessories": (
         ("_accessories_report_state", (
-            "supported", "present", "busy_by", "port", "bus_port", "strong_supply", "scene", "options", "showing",
+            "supported", "present", "detected", "probe", "busy_by", "port", "bus_port", "strong_supply", "scene", "options", "showing",
             "brightness", "pwm", "power", "night", "night_active", "game_scene", "game_options", "alerts",
-            "on_suspend", "suspended", "last_upload", "writes",
+            "on_suspend", "suspended", "last_upload", "writes", "usb_driver", "handshake",
         )),
     ),
     "themes": (
@@ -1471,12 +1471,23 @@ class Plugin(AmbientRpc):
             requested = {"key_action": str(args[1])[:40]}
         if tracked:
             await loop.run_in_executor(None, lambda: service.record_action(appid, method, "started", requested))
+        origin: dict = {}
+
+        def invoke():
+            if method in ("mako_install", "mako5_install"):
+                return service.mako_install(5 if method == "mako5_install" else 4, origin)
+            operation = getattr(service, method)
+            if method in ("lsfg_install", "lsfg_adopt_foreign"):
+                return operation(*args, origin=origin)
+            return operation(*args)
+
         try:
-            result = await loop.run_in_executor(None, lambda: getattr(service, method)(*args))
+            result = await loop.run_in_executor(None, invoke)
         except Exception as error:
             code = error.code if isinstance(error, UpscalerError) else type(error).__name__
             if tracked:
-                await loop.run_in_executor(None, lambda: service.record_action(appid, method, "error", requested, code))
+                detail = {"installation": origin["installation"]} if "installation" in origin else {}
+                await loop.run_in_executor(None, lambda: service.record_action(appid, method, "error", requested, code, **detail))
             lookup = getattr(error, "lookup", None)
             _upscalers_journal("WARNING", "refused", action=method, appid=appid, code=code,
                                **({"lookup": lookup} if lookup else {}))
@@ -1484,7 +1495,10 @@ class Plugin(AmbientRpc):
                 raise RuntimeError(error.code) from None
             raise
         if tracked:
-            await loop.run_in_executor(None, lambda: service.record_action(appid, method, "done", requested))
+            installation = origin.pop("installation", None)
+            requested = {**requested, **origin}
+            detail = {"installation": installation} if installation else {}
+            await loop.run_in_executor(None, lambda: service.record_action(appid, method, "done", requested, **detail))
             _upscalers_journal("INFO", "action_done", action=method, appid=appid)
         return result
 
@@ -3234,6 +3248,7 @@ class Plugin(AmbientRpc):
                         "error": "bundle_incomplete",
                     },
                 },
+                report_ui=context.get("report_ui") if isinstance(context, dict) else None,
                 stores={}, logs=[],
                 kind=report_kind,
                 home=home, hostname=hostname,
@@ -3401,6 +3416,7 @@ class Plugin(AmbientRpc):
             categories=categories,
             text=text,
             kind=self._report_kind(context),
+            report_ui=context.get("report_ui") if isinstance(context, dict) else None,
             environment=self._report_environment(context),
             capabilities=report_collector.capabilities_from(states),
             state=states,
@@ -3727,9 +3743,14 @@ class Plugin(AmbientRpc):
         try:
             plugins = report_collector.decky_plugins(str(self._decky_plugins_root()))
         except Exception:  # noqa: BLE001
-            plugins = {"status": "unavailable", "plugins": [], "truncated": False}
+            plugins = {"status": "unavailable", "plugins": [], "related": [], "truncated": False}
+        try:
+            utc_offset = time.localtime().tm_gmtoff // 60
+        except Exception:  # noqa: BLE001
+            utc_offset = None
         return {
             "plugin_version": read_version(),
+            "utc_offset": utc_offset,
             "decky_version": getattr(decky, "DECKY_VERSION", None),
             "device_key": getattr(self._device, "key", None),
             "product_name": read_str("/sys/class/dmi/id/product_name"),
@@ -11908,6 +11929,9 @@ class Plugin(AmbientRpc):
             if rpms:
                 readings["fan_rpm"] = max(rpms)
         return {"game": game, "metrics": readings}
+
+    async def retry_accessory_probe(self) -> dict:
+        return await self._pixel_call(self._pixel_runtime().retry_probe)
 
     async def pause_jsaux_app(self) -> dict:
         return await asyncio.to_thread(self._pixel_runtime().pause_official_app)

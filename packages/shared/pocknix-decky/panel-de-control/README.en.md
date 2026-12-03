@@ -67,6 +67,7 @@ FSR4, HDR, scaling and more, but only what your Proton version supports.
 When applicable, the game-menu hint appears above Activate.
 Pick an installed game to configure upscaling and frame generation. The list
 also recognizes games installed in other Steam library folders.
+If part of the Lossless Scaling installation is missing, Repair keeps the game's profile.
 
 🧹 **Cleanup.** See how much space your games' Shader Cache and prefixes take up and get it back in
 a moment.
@@ -163,6 +164,7 @@ If something isn't working or you're missing something, the quickest way to tell
 itself, in **Settings → Send a report**. You can send a problem or an idea, and Panel attaches only
 the technical info about your device that I need to understand it, nothing personal. You can also
 open an [issue](https://github.com/Hooandee/panel-de-control/issues) here on GitHub.
+When writing a report, you can choose the affected area, including **UI / Interface**.
 
 If you have a device I don't, your reports are what help me polish it the most.
 
