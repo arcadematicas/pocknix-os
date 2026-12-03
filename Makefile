@@ -9,7 +9,7 @@ SCRIPTS := scripts
 
 .DEFAULT_GOAL := help
 
-.PHONY: help sync bootstrap build kernel packages sd-image snapshot extend-base stage stage-check publish stage-shared stage-check-shared publish-shared publish-image install check du trim clean distclean
+.PHONY: release help sync bootstrap build kernel packages sd-image snapshot extend-base stage stage-check publish stage-shared stage-check-shared publish-shared publish-image install check du trim clean distclean
 
 help: ## Show this help
 	@echo "pocknix-os build targets:"
@@ -60,6 +60,10 @@ publish-shared: ## Sign + publish the staged [pocknix-shared] repo (run 'make st
 
 publish-image: ## Compress + checksum + upload the SD image for download
 	@$(SCRIPTS)/publish-image.sh
+
+release: ## Trocea la imagen en partes <4 GB y publica el anuncio en Telegram (ARGS="--publicar")
+	@POCKNIX_SUPPORT_DIR="$${POCKNIX_SUPPORT_DIR:-$(CURDIR)/../pocknix-odin3-support}"; \
+	 "$$POCKNIX_SUPPORT_DIR/tools/preparar-release.sh" $(ARGS)
 
 install: ## Install to internal storage, preserving ABL [Phase 6] (on-device)
 	@$(SCRIPTS)/install.sh

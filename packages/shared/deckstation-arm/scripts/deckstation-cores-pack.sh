@@ -33,12 +33,21 @@
 #                           entorno grafico, si no sudo). Ej: "sudo -n".
 # ======================================================================
 set -u
+# El Updater corre dentro del contenedor de Steam: su LD_PRELOAD (gameoverlayrenderer.so)
+# se inyecta en pacman y llena la salida de avisos de ld.so que en la GUI parecen errores.
+unset LD_PRELOAD LD_AUDIT 2>/dev/null || true
+# El Updater corre sin PATH cuando se lanza desde la app en Game Mode: sin esto no se
+# encuentran pacman ni pkexec (por SSH funcionaba y enmascaraba el fallo).
+export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 DECKSTATION_ROOT="${DECKSTATION_ROOT:-$(cd "$(dirname "$SELF")/.." && pwd)}"
 SCRIPTS_DIR="${DECKSTATION_ROOT}/scripts"
 
 CORES_PKG="${DECKSTATION_CORES_PKG:-libretro-cores-pocknix}"
+# Paquetes de cores PROPIOS que no van dentro del pack pero si deben actualizarse con el
+# (hakuX es un core propio, no esta en el buildbot: sin esto el Updater nunca lo tocaba).
+CORES_EXTRA="${DECKSTATION_CORES_EXTRA-libretro-hakux}"
 
 DRY=0
 BRIDGE=1
@@ -94,15 +103,62 @@ fi
 # todo el sistema sobre la base congelada de Pocknix es un landmine (ver
 # AGENTS.md). El repo que sirve el paquete es el de Pocknix.
 if [ "$DRY" = 1 ]; then
-    log "SIMULACION: pacman -Sy --needed --noconfirm ${CORES_PKG}"
+    log "SIMULACION: pacman -Sy --needed --noconfirm ${CORES_PKG} ${CORES_EXTRA}"
 else
     log "Actualizando el pack de cores (paquete ${CORES_PKG})..."
-    if elevar pacman -Sy --needed --noconfirm "${CORES_PKG}"; then
+    # Con el helper del sistema (regla polkit) no hace falta dialogo de contrasena en
+    # Game Mode; si no esta, se cae a pacman como antes.
+    if [ -x /usr/bin/pocknix-cores-update ]; then
+        # Tres caminos, en orden. El Updater corre DENTRO del contenedor del Steam Linux
+        # Runtime (reaper): ahi pkexec y sudo NO son setuid y fallan con
+        # "pkexec must be setuid root". systemd-run habla con el systemd del host por
+        # D-Bus y si funciona desde el contenedor (la regla polkit 60 autoriza solo las
+        # unidades llamadas pocknix-cores-update-*).
+        paquetes=("${CORES_PKG}")
+        for _p in ${CORES_EXTRA}; do paquetes+=("${_p}"); done
+        ok=0
+        if [ "$(id -u)" = 0 ]; then
+            /usr/bin/pocknix-cores-update "${paquetes[@]}" && ok=1
+        else
+            if [ "$ok" = 0 ] && [ -x /usr/bin/systemd-run ] && [ -S /run/dbus/system_bus_socket ]; then
+                log "actualizando por systemd-run (D-Bus)"
+                timeout 900 /usr/bin/systemd-run --quiet --pipe --wait --collect \
+                    --unit="pocknix-cores-update-$$" \
+                    /usr/bin/pocknix-cores-update "${paquetes[@]}" && ok=1
+            fi
+            if [ "$ok" = 0 ] && [ -u /usr/bin/pkexec ]; then
+                log "actualizando por pkexec"
+                pkexec /usr/bin/pocknix-cores-update "${paquetes[@]}" && ok=1
+            fi
+            if [ "$ok" = 0 ]; then
+                log "actualizando por sudo"
+                sudo -n /usr/bin/pocknix-cores-update "${paquetes[@]}" && ok=1
+            fi
+        fi
+        if [ "$ok" = 1 ]; then
+            log "cores del sistema al dia"
+            CORES_EXTRA=""
+            CORES_PKG_DONE=1
+        else
+            warn "no se pudieron actualizar los cores (helper/polkit/D-Bus)"
+            exit 1
+        fi
+    elif elevar pacman -Sy --needed --noconfirm "${CORES_PKG}"; then
         log "paquete ${CORES_PKG} al dia"
     else
         warn "no se pudo instalar/actualizar ${CORES_PKG} (¿esta en el repositorio?)"
         exit 1
     fi
+    # Cores propios fuera del pack (hakuX). Si un extra no existe en el repo, se avisa
+    # pero no se aborta: el pack principal ya esta al dia.
+    for _p in ${CORES_EXTRA}; do
+        log "Actualizando core propio: ${_p}..."
+        if elevar pacman -Sy --needed --noconfirm "${_p}"; then
+            log "paquete ${_p} al dia"
+        else
+            warn "no se pudo actualizar ${_p} (¿esta en el repositorio?)"
+        fi
+    done
 fi
 
 # --- 2) Puente: copiar los cores del sistema a la carpeta de RetroArch ---------
