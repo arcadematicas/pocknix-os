@@ -18,9 +18,9 @@
 
 source "$(dirname "$0")/lib.sh"
 
-IMG="${IMAGE_DIR}/pocknix-${SOC}-sd.img"
+IMG="${IMAGE_DIR}/${CALVOS_IMAGE_BASENAME:-calvos}-${SOC}-sd.img"
 STAMP="$(date +%Y%m%d)"
-OUT="${IMAGE_DIR}/pocknix-${SOC}-${STAMP}-sd.img.zst"
+OUT="${IMAGE_DIR}/${CALVOS_IMAGE_BASENAME:-calvos}-${SOC}-${STAMP}-sd.img.zst"
 
 [ -f "${IMG}" ] || die "no ${IMG} — run 'make sd-image' first"
 need_tool zstd

@@ -15,7 +15,7 @@ for t in parted sgdisk mkfs.vfat mkfs.btrfs btrfs losetup rsync chroot truncate 
 
 KERNEL_IMG="${IMAGE_DIR}/KERNEL"
 KOUT="${KERNEL_BUILD_DIR}/out"   # per-SoC (set in lib.sh)
-OUT="${IMAGE_DIR}/pocknix-${SOC}-sd.img"   # one image per SoC family -> name it so
+OUT="${IMAGE_DIR}/${CALVOS_IMAGE_BASENAME:-calvos}-${SOC}-sd.img"   # one image per SoC family -> name it so
 
 [ -f "${KERNEL_IMG}" ] || die "no ${KERNEL_IMG} — run 'make kernel' first"
 [ -d "${ROOTFS_DIR}" ] || die "no rootfs at ${ROOTFS_DIR} — run 'sudo make build' first"

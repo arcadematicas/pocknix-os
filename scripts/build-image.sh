@@ -290,7 +290,7 @@ FW_SRC="${VENDOR_DIR}/${FW_SRC_REL}"
 # (qcom/sm8750/ayn/odin3/), the audio topology (SM8750-AYN-tplg.bin) and the
 # ADSP .jsn configs. Populated into vendor/ by `make sync` (pinned commit, see
 # scripts/sync.sh). Used for SM8750 only.
-FW_EXTRA_SRC="${VENDOR_DIR}/${FW_EXTRA_SRC_REL}"
+FW_EXTRA_SRC="${VENDOR_DIR}/${FW_EXTRA_SRC_REL:-}"
 install_firmware() {
   local root="$1"
   if [ -d "${FW_SRC}" ] && [ -n "$(ls -A "${FW_SRC}" 2>/dev/null)" ]; then
