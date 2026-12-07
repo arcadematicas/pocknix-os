@@ -1,6 +1,9 @@
 # [pocknix] packages installed for the sm8250 family image (metapackage pulls
 # the BSP + kernel + bootloader + shared session packages).
 pocknix-device-sm8250
+# --- Capa Steam/Juegos (Steam, FEX, Mesa/Turnip, Decky, DeckStation, WProton, Peanuts) ---
+pocknix-steam-full
+
 # --- CalvOS (capa shared) ---
 pocknix-decky          # Decky Loader + Panel de Control + MAKO + PocknixControl
 pocknix-system-overlay # branding CalvOS, udev, parche del Panel, etc.
