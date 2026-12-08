@@ -1429,11 +1429,13 @@ class Plugin(AmbientRpc):
 
     def _create_upscalers(self) -> UpscalerService:
         chip = self._chip or self._device.chip
+        gpu = device_registry.gpu_facts(self._device.vendor, chip, "/")
         service = UpscalerService(
             _user_home(),
             os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "upscalers"),
-            device_registry.gpu_facts(self._device.vendor, chip, "/")["generation"],
+            gpu["generation"],
             logger=decky.logger, device=self._device.key,
+            arc_mfg=device_registry.intel_arc_mfg(gpu["pci"]),
         )
         service.engine_game_running = lambda: bool(getattr(self, "_current_appid", None))
         self._upscaler_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="upscalers")
@@ -1507,7 +1509,11 @@ class Plugin(AmbientRpc):
         loop = asyncio.get_running_loop()
         service = await loop.run_in_executor(None, self._upscalers)
         try:
-            service.begin(kind, appid)
+            choice = args[0] if kind == "install" and args and isinstance(args[0], dict) else None
+            if choice and (choice.get("auto_repair_buildid") or choice.get("auto_correction_ticket")):
+                await loop.run_in_executor(None, service.begin, kind, appid, choice)
+            else:
+                await loop.run_in_executor(None, service.begin, kind, appid)
         except UpscalerError as error:
             code = error.code
             await loop.run_in_executor(None, lambda: service.record_action(appid, kind, "refused", args[0] if args else None, code))
@@ -1527,6 +1533,9 @@ class Plugin(AmbientRpc):
 
     async def get_upscalers_overview(self) -> dict:
         return await self._upscalers_call("overview")
+
+    async def record_auto_repair(self, appid: str, result: str, buildid: str | None = None) -> bool:
+        return await self._upscalers_call("record_auto_repair", str(appid), result, buildid)
 
     async def get_upscalers_selector_installs(self, libraries: list | None = None) -> dict:
         folders = tuple(path for path in (libraries[:32] if isinstance(libraries, list) else ()) if isinstance(path, str))
@@ -1600,8 +1609,18 @@ class Plugin(AmbientRpc):
                                           None if overrides is None else [str(o) for o in overrides],
                                           None if env is None else [str(k) for k in env])
 
-    async def begin_scaler_transition(self, appid: str) -> dict:
-        return await self._upscalers_call("begin_scaler_transition", str(appid))
+    async def begin_scaler_transition(self, appid: str, ge_live_appid: int | None = None, ge_non_steam: bool = False,
+                                     auto_repair_buildid: str | None = None, recovery_token: str | None = None,
+                                     auto_correction_ticket: str | None = None) -> dict:
+        ge_transition = None
+        if ge_live_appid is not None:
+            if type(ge_live_appid) is not int or not 0 < ge_live_appid <= 0xFFFFFFFF:
+                raise RuntimeError("transition_conflict")
+            ge_transition = {"live_appid": ge_live_appid, "non_steam": bool(ge_non_steam)}
+        if any(value is not None for value in (auto_repair_buildid, recovery_token, auto_correction_ticket)):
+            return await self._upscalers_call("begin_scaler_transition", str(appid), ge_transition,
+                                             auto_repair_buildid, recovery_token, auto_correction_ticket)
+        return await self._upscalers_call("begin_scaler_transition", str(appid), ge_transition)
 
     async def finish_scaler_transition(self, appid: str, token: str, rollback: bool = False) -> dict | None:
         return await self._upscalers_call("finish_scaler_transition", str(appid), str(token), bool(rollback))
@@ -1761,6 +1780,8 @@ class Plugin(AmbientRpc):
         if service is not None:
             service.cancel()
             service.lsfg.close()
+            if close_helix_fg_logs := getattr(service, "close_helix_fg_logs", None):
+                close_helix_fg_logs()
         executor = getattr(self, "_upscaler_executor", None)
         if executor is not None:
             executor.shutdown(wait=False, cancel_futures=True)
