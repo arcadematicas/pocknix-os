@@ -4,6 +4,7 @@ Plugin upstream: https://github.com/Hooandee/panel-de-control
 
 ## Versión vendida
 
+- **v0.106.0** (release `panel-de-control-v0.106.0`, publicada el 2026-12-08), re-vendorizada el 09/12 desde `Panel.de.Control.zip`; el parche ARM MAKO sigue aplicando limpio y se mantiene el Renderer 5.0.0 en ARM.
 - **v0.105.0** (release `panel-de-control-v0.105.0`, publicada el 2026-12-07), re-vendorizada el 08/12 desde `Panel.de.Control.zip`; `mako.py` no cambia respecto a 0.104, así que el parche ARM MAKO sigue aplicando limpio y se mantiene el Renderer 5.0.0 en ARM.
 - **v0.102.0** (release `panel-de-control-v0.102.0`, publicada el 2026-12-02), re-vendorizada el 04/12 desde `Panel.de.Control.zip`; parche ARM MAKO rebasado a `mako.py` 0.102.0 (upstream ya va por Renderer 5.5.0 x86; en ARM se mantiene 5.0.0).
 - **v0.101.1** (release `panel-de-control-v0.101.1`, publicada el 2026-12-01; commit `a6075eb`

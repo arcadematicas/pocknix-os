@@ -4,6 +4,7 @@
 # The plugin frontend (dist/index.js) is prebuilt and committed — no node at package build time.
 pkgname=pocknix-decky
 pkgver=0.1.0
+# 83: re-vendor Hooandee Panel de Control 0.106.0 (release 08/12).
 # 82: re-vendor Hooandee Panel de Control 0.105.0 (release 07/12).
 # 81: habilita pocknix-decky-theme-eclipse.service también por paquete/OTA.
 # 80: seed Eclipse 0.3.7 + recibo theme-extension-receipts (actualizable desde Panel).
@@ -51,7 +52,7 @@ pkgver=0.1.0
 #     Why: the new Decky QAM update button is broken on ARM, so on the Odin there was no way to
 #     update Decky by hand. The frontend is NOT patched locally (upstream will fix it). See
 #     docs/DECKY-AUTOUPDATE.md. To revert, `pacman -S pocknix-decky` re-seeds the bundled build.
-pkgrel=82
+pkgrel=83
 pkgdesc="Decky Loader (arm64 nativo) + CalvOS Control + default CSS Loader theme"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"

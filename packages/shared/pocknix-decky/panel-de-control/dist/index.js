@@ -1861,6 +1861,10 @@ const discardThemeExtensionReceipt = callable("discard_theme_extension_receipt")
 const rollbackThemeInstall = callable("rollback_theme_install");
 const getThemeInstallRecoveries = callable("get_theme_install_recoveries");
 const acknowledgeThemeInstallRollback = callable("acknowledge_theme_install_rollback");
+const getSteamClassMap = callable("get_steam_class_map");
+const getThemeClassMapReload = callable("get_theme_class_map_reload");
+const acknowledgeThemeClassMapReload = callable("acknowledge_theme_class_map_reload");
+const recordSteamClassBridge = callable("record_steam_class_bridge");
 const recordUiDiagnostic$1 = callable("record_ui_diagnostic");
 const recordUiEvent = callable("record_ui_event");
 const recordThemeFailure = callable("record_theme_failure");
@@ -17392,21 +17396,21 @@ class ThemeCleanupError extends Error {
         this.name = "ThemeCleanupError";
     }
 }
-let configuredHost$4;
-let configuredLease$5 = null;
+let configuredHost$5;
+let configuredLease$6 = null;
 function configureThemeHealthHost(host) {
     const lease = Symbol("theme-health-host");
-    configuredHost$4 = host;
-    configuredLease$5 = lease;
+    configuredHost$5 = host;
+    configuredLease$6 = lease;
     return () => {
-        if (configuredLease$5 !== lease)
+        if (configuredLease$6 !== lease)
             return;
-        configuredHost$4 = undefined;
-        configuredLease$5 = null;
+        configuredHost$5 = undefined;
+        configuredLease$6 = null;
     };
 }
 function requireHost$1(host) {
-    const selected = host ?? (configuredLease$5 ? configuredHost$4 : undefined);
+    const selected = host ?? (configuredLease$6 ? configuredHost$5 : undefined);
     if (!selected)
         throw new ThemeCleanupError("backend_unavailable", "Theme health backend is unavailable");
     return selected;
@@ -18697,6 +18701,112 @@ class CssLoaderAdapter {
     }
 }
 
+let configuredHost$4;
+let configuredLease$5 = null;
+function configureClassMapReloadHost(host) {
+    const lease = Symbol("class-map-reload-host");
+    configuredHost$4 = host;
+    configuredLease$5 = lease;
+    return () => {
+        if (configuredLease$5 !== lease)
+            return;
+        configuredHost$4 = undefined;
+        configuredLease$5 = null;
+    };
+}
+function createClassMapReload() {
+    return {
+        async pending() {
+            if (!configuredHost$4)
+                return [];
+            const result = await configuredHost$4.pending();
+            const themes = result?.themes;
+            if (!Array.isArray(themes))
+                return [];
+            return themes.filter((name) => typeof name === "string" && name.length > 0);
+        },
+        async acknowledge() {
+            await configuredHost$4?.acknowledge();
+        },
+    };
+}
+
+function afterPatch(object, property, handler, options = {}) {
+    const orig = object[property];
+    object[property] = function (...args) {
+        let ret = patch.original.call(this, ...args);
+        ret = handler.call(this, args, ret);
+        if (options.singleShot) {
+            patch.unpatch();
+        }
+        return ret;
+    };
+    const patch = processPatch(object, property, handler, object[property], orig);
+    return patch;
+}
+function processPatch(object, property, handler, patchedFunction, original) {
+    Object.assign(object[property], original);
+    object[property].toString = () => original.toString();
+    Object.defineProperty(object[property], '__deckyOrig', {
+        get: () => patch.original,
+        set: (val) => (patch.original = val),
+    });
+    const patch = {
+        object,
+        property,
+        handler,
+        patchedFunction,
+        original,
+        hasUnpatched: false,
+        unpatch: () => unpatch(patch),
+    };
+    object[property].__deckyPatch = patch;
+    return patch;
+}
+function unpatch(patch) {
+    const { object, property, handler, patchedFunction, original } = patch;
+    if (patch.hasUnpatched)
+        throw new Error('Function is already unpatched.');
+    let realProp = property;
+    let realObject = object;
+    console.debug('[Patcher] unpatching', {
+        realObject,
+        realProp,
+        object,
+        property,
+        handler,
+        patchedFunction,
+        original,
+        isEqual: realObject[realProp] === patchedFunction,
+    });
+    while (realObject[realProp] && realObject[realProp] !== patchedFunction) {
+        realObject = realObject[realProp].__deckyPatch;
+        realProp = 'original';
+        console.debug('[Patcher] moved to next', {
+            realObject,
+            realProp,
+            object,
+            property,
+            handler,
+            patchedFunction,
+            original,
+            isEqual: realObject[realProp] === patchedFunction,
+        });
+    }
+    realObject[realProp] = realObject[realProp].__deckyPatch.original;
+    patch.hasUnpatched = true;
+    console.debug('[Patcher] unpatched', {
+        realObject,
+        realProp,
+        object,
+        property,
+        handler,
+        patchedFunction,
+        original,
+        isEqual: realObject[realProp] === patchedFunction,
+    });
+}
+
 const QAM_DECKY_TOKEN = "decky";
 const QAM_HOME_TOKEN = "pdc:home";
 function isNativeQamToken(token) {
@@ -18893,10 +19003,16 @@ function tabsHookOf(host) {
     }
     return hook;
 }
+// Decky 3 keeps the registry in `hook.tabs`; Decky 4 moved it to `hook.qamState._tabs`.
+function registryTabsOf(hook) {
+    const candidate = hook;
+    if (Array.isArray(candidate?.tabs))
+        return candidate.tabs;
+    const decky4Tabs = candidate?.qamState?._tabs;
+    return Array.isArray(decky4Tabs) ? decky4Tabs : null;
+}
 function tabRegistryOf(host) {
-    const hook = host
-        ?.__TABS_HOOK_INSTANCE;
-    return Array.isArray(hook?.tabs) ? hook.tabs : null;
+    return registryTabsOf(host?.__TABS_HOOK_INSTANCE);
 }
 function matchingQamTabs(hook, id = PDC_QAM_TAB_ID) {
     return hook.tabs.filter((tab) => tab.id === id);
@@ -19129,6 +19245,38 @@ function failRenderAdapter(state, reason) {
     }
     return undefined;
 }
+/** Composes `canonicalTabs` into `existingTabs`; returns a failure reason or null. */
+function applyComposition(activeComposition, existingTabs, canonicalTabs, nativeTabs, ownedIds, deckyTabs, visible, verify) {
+    const { config: composition } = activeComposition;
+    const ownedEntries = new Map();
+    for (const id of ownedIds) {
+        const token = composition.tokensById.get(id);
+        const rendered = deckyTabs.find((candidate) => String(candidate.key) === String(id));
+        if (!token || !rendered || ownedEntries.has(token))
+            return "composition_mapping_invalid";
+        ownedEntries.set(token, rendered);
+    }
+    const defaults = [
+        ...nativeTabs.map((entry) => `native:${String(entry.key)}`),
+        ...ownedEntries.keys(),
+        QAM_DECKY_TOKEN,
+    ];
+    const desiredTokens = resolveQamTokens(defaults, composition.layout, QAM_DECKY_TOKEN, visible ? requestedNativeQamToken(activeComposition.host) : null);
+    const composed = composeQamEntries(canonicalTabs, desiredTokens, ownedEntries);
+    if (!composed.ok)
+        return `composition_${composed.reason}`;
+    const transaction = applyQamEntryTransaction(existingTabs, composed.entries, verify);
+    if (!transaction.applied)
+        return `composition_${transaction.reason}`;
+    if (visible || activeComposition.expectedKeys === null) {
+        activeComposition.expectedKeys = composed.entries.map((entry) => String(entry.key));
+        try {
+            composition.onInventory?.(composed.inventory);
+        }
+        catch { }
+    }
+    return null;
+}
 function reconcileAdaptedRender(state, existingTabs, visible) {
     if (state.failure)
         return undefined;
@@ -19193,39 +19341,10 @@ function reconcileAdaptedRender(state, existingTabs, visible) {
     }
     const activeComposition = state.composition;
     if (activeComposition) {
-        const { config: composition } = activeComposition;
-        const ownedEntries = new Map();
-        for (const entry of ownedRegistry) {
-            const token = composition.tokensById.get(entry.id);
-            const rendered = desiredDeckyTabs.find((candidate) => String(candidate.key) === String(entry.id));
-            if (!token || !rendered || ownedEntries.has(token)) {
-                existingTabs.splice(0, existingTabs.length, ...before);
-                return failRenderAdapter(state, "composition_mapping_invalid");
-            }
-            ownedEntries.set(token, rendered);
-        }
-        const defaults = [
-            ...nativeTabs.map((entry) => `native:${String(entry.key)}`),
-            ...ownedEntries.keys(),
-            QAM_DECKY_TOKEN,
-        ];
-        const desiredTokens = resolveQamTokens(defaults, composition.layout, QAM_DECKY_TOKEN, visible ? requestedNativeQamToken(activeComposition.host) : null);
-        const composed = composeQamEntries(canonicalTabs, desiredTokens, ownedEntries);
-        if (!composed.ok) {
+        const failure = applyComposition(activeComposition, existingTabs, canonicalTabs, nativeTabs, ownedRegistry.map((entry) => entry.id), desiredDeckyTabs, visible, () => matchesHookRegistry(state.hook, registry));
+        if (failure) {
             existingTabs.splice(0, existingTabs.length, ...before);
-            return failRenderAdapter(state, `composition_${composed.reason}`);
-        }
-        const transaction = applyQamEntryTransaction(existingTabs, composed.entries, () => matchesHookRegistry(state.hook, registry));
-        if (!transaction.applied) {
-            existingTabs.splice(0, existingTabs.length, ...before);
-            return failRenderAdapter(state, `composition_${transaction.reason}`);
-        }
-        if (visible || activeComposition.expectedKeys === null) {
-            activeComposition.expectedKeys = composed.entries.map((entry) => String(entry.key));
-            try {
-                composition.onInventory?.(composed.inventory);
-            }
-            catch { }
+            return failRenderAdapter(state, failure);
         }
     }
     state.arrayStates.set(existingTabs, {
@@ -19386,6 +19505,9 @@ function unavailableQamComposition() {
     };
 }
 function configureQuickAccessTabComposition(config, host = window) {
+    const decky4 = decky4HookOf(host);
+    if (decky4)
+        return configureDecky4Composition(config, decky4, host);
     const hook = tabsHookOf(host);
     if (!hook)
         return unavailableQamComposition();
@@ -19393,12 +19515,19 @@ function configureQuickAccessTabComposition(config, host = window) {
     if (!state || state.failure || state.composition) {
         return unavailableQamComposition();
     }
+    state.releaseRequested = false;
+    return composeOn(state, config, host, {
+        reconcile: (recoverFailure) => reconcileObservedArrays(state, recoverFailure),
+        release: () => ownedQamTabs(hook).length > 0 || releaseRenderAdapter(hook),
+        markFailure: () => markCleanupFailure(hook),
+    });
+}
+function composeOn(state, config, host, adapter) {
     const owner = {};
     state.composition = { owner, config, expectedKeys: null, host };
-    state.releaseRequested = false;
     if (config.onRuntimeFailure)
         state.failureListeners.add(config.onRuntimeFailure);
-    if (!reconcileObservedArrays(state)) {
+    if (!adapter.reconcile()) {
         state.composition = null;
         if (config.onRuntimeFailure)
             state.failureListeners.delete(config.onRuntimeFailure);
@@ -19420,7 +19549,7 @@ function configureQuickAccessTabComposition(config, host = window) {
             if (nextConfig.onRuntimeFailure) {
                 state.failureListeners.add(nextConfig.onRuntimeFailure);
             }
-            if (reconcileObservedArrays(state, true))
+            if (adapter.reconcile(true))
                 return true;
             state.composition.config = previousConfig;
             state.composition.expectedKeys = previousExpectedKeys;
@@ -19449,13 +19578,8 @@ function configureQuickAccessTabComposition(config, host = window) {
             if (activeConfig.onRuntimeFailure) {
                 state.failureListeners.delete(activeConfig.onRuntimeFailure);
             }
-            if (!reconcileObservedArrays(state)) {
-                markCleanupFailure(hook);
-                activeConfig.onRuntimeFailure?.();
-                return;
-            }
-            if (ownedQamTabs(hook).length === 0 && !releaseRenderAdapter(hook)) {
-                markCleanupFailure(hook);
+            if (!adapter.reconcile() || !adapter.release()) {
+                adapter.markFailure();
                 activeConfig.onRuntimeFailure?.();
             }
         },
@@ -19497,7 +19621,7 @@ function quickAccessTabDiagnostics(host = window, qamDocument = null) {
             hook = candidate;
     }
     catch { }
-    const tabs = Array.isArray(hook?.tabs) ? hook.tabs : null;
+    const tabs = registryTabsOf(hook);
     const registryIds = tabs?.map((tab) => (tab && typeof tab === "object" ? tab.id : undefined)) ?? null;
     const ownedIds = tabs?.filter((tab) => tab && typeof tab === "object"
         && tab.__pdcOwner === PDC_QAM_TAB_OWNER)
@@ -19505,7 +19629,9 @@ function quickAccessTabDiagnostics(host = window, qamDocument = null) {
     const ownedKeys = ownedIds ? new Set(ownedIds.map((id) => `quickaccess_tab_${id}`)) : null;
     let adapter = null;
     try {
-        adapter = hook ? renderAdapterState(hook) : null;
+        adapter = hook
+            ? renderAdapterState(hook) ?? decky4AdapterOf(hook)
+            : null;
     }
     catch { }
     let renderedIds = null;
@@ -19653,6 +19779,9 @@ function cleanupOwnedQuickAccessTabs(host = window) {
                 lastQamTabReason = "cleanup_failed";
             return true;
         }
+        const decky4 = decky4HookOf(host);
+        if (decky4)
+            return cleanupDecky4OwnedTabs(decky4);
         hook = tabsHookOf(host);
         if (!hook)
             return false;
@@ -19687,6 +19816,9 @@ function registerOwnedQuickAccessTab(id, view, host = window, onRuntimeFailure) 
     let registryMutationAttempted = false;
     let hook = null;
     try {
+        const decky4 = decky4HookOf(host);
+        if (decky4)
+            return registerDecky4QuickAccessTab(decky4, id, view, host, onRuntimeFailure);
         hook = tabsHookOf(host);
         if (!hook)
             return unavailableQamTab("hook_unavailable");
@@ -19776,6 +19908,457 @@ function registerOwnedQuickAccessTab(id, view, host = window, onRuntimeFailure) 
             markCleanupFailure(hook);
         return unavailableQamTab("unexpected_error", registryMutationAttempted);
     }
+}
+// Decky 4 keeps its tabs in `qamState` and pushes them from a component it binds once in
+// `init()`, so `hook.render` cannot be wrapped. Instead, its QAM patch is chained: the
+// component Decky inserts is swapped for one that canonicalizes Steam's persistent tab array
+// before Decky's render (so Decky's count check neither duplicates nor remounts tabs) and
+// composes it afterwards, before Steam's tab list reads it.
+const QAM_DECKY4_ADAPTER = Symbol.for("panel-de-control.qam-decky4-adapter");
+const QAM_DECKY4_ADAPTER_PROTOCOL = 1;
+function decky4HookOf(host) {
+    const hook = host
+        ?.__TABS_HOOK_INSTANCE;
+    const tabs = hook?.qamState?._tabs;
+    if (!hook
+        || Array.isArray(hook.tabs)
+        || !Array.isArray(tabs)
+        || typeof hook.add !== "function"
+        || typeof hook.removeById !== "function"
+        || !tabs.some((tab) => tab?.id === DECKY_PLUGIN_TAB_ID)) {
+        return null;
+    }
+    return hook;
+}
+function decky4AdapterOf(hook) {
+    const state = hook?.[QAM_DECKY4_ADAPTER];
+    return state?.protocol === QAM_DECKY4_ADAPTER_PROTOCOL && state.hook === hook && !state.released
+        ? state
+        : null;
+}
+// Same walk as Decky's findInReactTree, so both find the same element.
+function findInElementTree(node, filter, depth = 0) {
+    if (!node || typeof node !== "object" || depth > 64)
+        return null;
+    if (filter(node))
+        return node;
+    const children = Array.isArray(node)
+        ? node
+        : ["props", "children", "child", "sibling"].map((key) => node[key]);
+    for (const child of children) {
+        const found = findInElementTree(child, filter, depth + 1);
+        if (found)
+            return found;
+    }
+    return null;
+}
+function failDecky4(state, reason) {
+    if (state.failure)
+        return;
+    state.failure = reason;
+    markCleanupFailure(state.hook);
+    for (const listener of state.failureListeners) {
+        try {
+            listener();
+        }
+        catch { }
+    }
+}
+/** True when `entry` is Decky's rendering of this exact registry tab. */
+function renders(state, entry, tab) {
+    const owner = state.provenance.get(entry);
+    if (owner)
+        return owner === tab;
+    if (entry.decky !== true
+        || String(entry.key) !== String(tab.id)
+        || entry.title !== tab.title
+        || entry.tab !== tab.icon) {
+        return false;
+    }
+    state.provenance.set(entry, tab);
+    return true;
+}
+function decky4Registry(state) {
+    const registry = state.hook.qamState._tabs;
+    if (!Array.isArray(registry) || !uniqueRegistryIds(snapshotTabRegistry(registry))) {
+        throw new Error("Decky QAM registry invalid");
+    }
+    return registry;
+}
+function observeDecky4Array(state, tabs) {
+    state.observedArrays = state.observedArrays.filter((reference) => reference.deref());
+    if (!state.observedArrays.some((reference) => reference.deref() === tabs)) {
+        const WeakReference = globalThis.WeakRef;
+        state.observedArrays.push(new WeakReference(tabs));
+    }
+}
+// Before Decky renders: natives (hidden ones included) plus the still-valid Decky entries, so
+// Decky's count check only pushes when a registry tab has no entry yet.
+function prepareDecky4Tabs(state, tabs) {
+    const registry = decky4Registry(state);
+    observeDecky4Array(state, tabs);
+    const stored = state.arrayStates.get(tabs);
+    const nativeTabs = mergeObservedNativeTabs(stored, tabs.filter((tab) => tab.decky !== true));
+    const candidates = [...(stored?.deckyTabs ?? []), ...tabs.filter((tab) => tab.decky === true)];
+    const kept = registry.flatMap((tab) => {
+        const entry = candidates.find((candidate) => renders(state, candidate, tab));
+        return entry ? [entry] : [];
+    });
+    tabs.splice(0, tabs.length, ...nativeTabs, ...kept);
+}
+function settleDecky4Tabs(state, tabs, nativeTabs, deckyTabs, registry, visible) {
+    const canonical = [...nativeTabs, ...deckyTabs];
+    tabs.splice(0, tabs.length, ...canonical);
+    let failure = null;
+    if (state.composition && deckyTabs.length === registry.length) {
+        const snapshot = snapshotTabRegistry(registry);
+        failure = applyComposition(state.composition, tabs, canonical, nativeTabs, registry.filter(ownsQamTab).map((tab) => tab.id), deckyTabs, visible, () => matchesTabRegistry(state.hook.qamState._tabs, snapshot));
+        if (failure)
+            tabs.splice(0, tabs.length, ...canonical);
+    }
+    state.arrayStates.set(tabs, {
+        nativeTabs,
+        renderedNativeKeys: new Set(tabs.filter((tab) => tab.decky !== true).map((tab) => String(tab.key))),
+        deckyTabs,
+        visible,
+    });
+    return failure;
+}
+// After Decky renders: one entry per registry tab, keeping the entry that was already mounted.
+function finishDecky4Tabs(state, tabs, visible) {
+    const registry = decky4Registry(state);
+    const nativeTabs = tabs.filter((tab) => tab.decky !== true);
+    const rendered = tabs.filter((tab) => tab.decky === true);
+    let pushed = false;
+    const deckyTabs = registry.flatMap((tab) => {
+        const own = rendered.filter((entry) => String(entry.key) === String(tab.id));
+        const mounted = own.find((entry) => state.provenance.get(entry) === tab);
+        if (mounted)
+            return [mounted];
+        const fresh = [...own].reverse().find((entry) => renders(state, entry, tab));
+        if (fresh)
+            pushed = true;
+        return fresh ? [fresh] : [];
+    });
+    // Decky only refreshes visibility when it does not push; do it for the entries it skipped.
+    if (pushed) {
+        for (const entry of deckyTabs) {
+            if (entry.qAMVisibilitySetter)
+                entry.qAMVisibilitySetter(visible);
+            else
+                entry.initialVisibility = visible;
+        }
+    }
+    const failure = settleDecky4Tabs(state, tabs, nativeTabs, deckyTabs, registry, visible);
+    if (failure)
+        failDecky4(state, failure);
+}
+function Decky4QamTabs({ state, render, visible, children }) {
+    let tabs = null;
+    if (!state.released && !state.failure) {
+        const holder = findInElementTree(children, (node) => Array.isArray(node?.props?.tabs));
+        tabs = holder?.props?.tabs ?? null;
+        if (tabs) {
+            const before = [...tabs];
+            try {
+                prepareDecky4Tabs(state, tabs);
+            }
+            catch {
+                tabs.splice(0, tabs.length, ...before);
+                failDecky4(state, "prepare_failed");
+                tabs = null;
+            }
+        }
+    }
+    // Always called once per render: Decky's component reads its context with a hook.
+    const out = render({ children });
+    if (tabs && !state.failure) {
+        try {
+            finishDecky4Tabs(state, tabs, visible);
+        }
+        catch {
+            failDecky4(state, "finish_failed");
+        }
+    }
+    return out;
+}
+function adaptDecky4Tree(state, out) {
+    if (state.released)
+        return out;
+    const provider = out;
+    const wrapper = provider?.props?.children;
+    if (!provider?._decky
+        || provider.props?.deckyQAMState !== state.hook.qamState
+        || typeof wrapper?.type !== "function") {
+        return out;
+    }
+    return SP_REACT.cloneElement(out, undefined, SP_REACT.createElement(Decky4QamTabs, {
+        state,
+        render: wrapper.type,
+        visible: provider.props?.visible === true,
+    }, wrapper.props?.children));
+}
+function onDecky4QamRendered(state, ret) {
+    if (state.released)
+        return ret;
+    try {
+        const node = findInElementTree(ret, (candidate) => !!candidate?.props?.onFocusNavDeactivated);
+        const original = node?.type;
+        if (typeof original !== "function" || state.wrappers.has(original))
+            return ret;
+        let wrapped = state.wrappedTypes.get(original);
+        if (!wrapped) {
+            wrapped = function (...args) {
+                return adaptDecky4Tree(state, original.apply(this, args));
+            };
+            state.wrappedTypes.set(original, wrapped);
+            state.wrappers.add(wrapped);
+        }
+        node.type = wrapped;
+    }
+    catch { }
+    return ret;
+}
+// A rendered QAM keeps the component type it resolved at mount; point it at the current one,
+// as Decky does after patching.
+function refreshRenderedQam(host, renderers) {
+    try {
+        const root = host?.document?.getElementById("root");
+        if (!root)
+            return;
+        const key = Object.keys(root).find((name) => name.startsWith("__reactContainer"));
+        const stack = [key ? root[key] : undefined];
+        for (let visited = 0; stack.length && visited < 200000; visited += 1) {
+            const fiber = stack.pop();
+            if (!fiber)
+                continue;
+            if (renderers.includes(fiber.elementType)) {
+                fiber.type = fiber.elementType.type;
+                if (fiber.alternate)
+                    fiber.alternate.type = fiber.type;
+            }
+            stack.push(fiber.child, fiber.sibling);
+        }
+    }
+    catch { }
+}
+function decky4Renderers(hook) {
+    return [hook.qamBrowserViewPatch?.object, hook.qamEmbeddedPatch?.object].filter((renderer) => !!renderer
+        && typeof renderer === "object"
+        && typeof renderer.type === "function");
+}
+function installDecky4Adapter(hook, host) {
+    const existing = decky4AdapterOf(hook);
+    if (existing)
+        return existing;
+    if (Object.prototype.hasOwnProperty.call(hook, QAM_DECKY4_ADAPTER))
+        return null;
+    if (typeof globalThis.WeakRef !== "function")
+        return null;
+    const renderers = decky4Renderers(hook);
+    if (renderers.length === 0)
+        return null;
+    const state = {
+        protocol: QAM_DECKY4_ADAPTER_PROTOCOL,
+        hook,
+        host,
+        patches: [],
+        wrappedTypes: new WeakMap(),
+        wrappers: new WeakSet(),
+        arrayStates: new WeakMap(),
+        observedArrays: [],
+        provenance: new WeakMap(),
+        registrations: 0,
+        released: false,
+        composition: null,
+        failure: null,
+        failureListeners: new Set(),
+    };
+    try {
+        Object.defineProperty(hook, QAM_DECKY4_ADAPTER, { configurable: true, value: state });
+        for (const renderer of renderers) {
+            state.patches.push(afterPatch(renderer, "type", (_args, ret) => onDecky4QamRendered(state, ret)));
+        }
+    }
+    catch {
+        releaseDecky4Patches(state);
+        return null;
+    }
+    refreshRenderedQam(host, renderers);
+    return state;
+}
+function releaseDecky4Patches(state) {
+    state.released = true;
+    let released = true;
+    for (const patch of state.patches.splice(0)) {
+        try {
+            patch.unpatch();
+        }
+        catch {
+            released = false;
+        }
+    }
+    try {
+        delete state.hook[QAM_DECKY4_ADAPTER];
+    }
+    catch {
+        released = false;
+    }
+    refreshRenderedQam(state.host, decky4Renderers(state.hook));
+    return released;
+}
+/** Rewrites every observed array from its last render, outside React's render. */
+function reconcileDecky4Arrays(state, recoverFailure = false) {
+    if (state.failure)
+        return false;
+    state.observedArrays = state.observedArrays.filter((reference) => reference.deref());
+    const snapshots = state.observedArrays.flatMap((reference) => {
+        const tabs = reference.deref();
+        return tabs ? [{ tabs, entries: [...tabs], arrayState: state.arrayStates.get(tabs) }] : [];
+    });
+    const rollback = () => snapshots.forEach(({ tabs, entries, arrayState }) => {
+        tabs.splice(0, tabs.length, ...entries);
+        if (arrayState)
+            state.arrayStates.set(tabs, arrayState);
+    });
+    try {
+        const registry = decky4Registry(state);
+        for (const { tabs, arrayState } of snapshots) {
+            if (!arrayState)
+                continue;
+            const nativeTabs = mergeObservedNativeTabs(arrayState, tabs.filter((tab) => tab.decky !== true));
+            const deckyTabs = registry.flatMap((tab) => {
+                const entry = arrayState.deckyTabs.find((candidate) => state.provenance.get(candidate) === tab);
+                return entry ? [entry] : [];
+            });
+            // A tab Decky has not rendered yet: its next render composes this array.
+            if (deckyTabs.length < registry.length)
+                continue;
+            const failure = settleDecky4Tabs(state, tabs, nativeTabs, deckyTabs, registry, arrayState.visible);
+            if (failure) {
+                rollback();
+                if (!recoverFailure)
+                    failDecky4(state, failure);
+                return false;
+            }
+        }
+        return true;
+    }
+    catch {
+        rollback();
+        if (!recoverFailure)
+            failDecky4(state, "reconcile_failed");
+        return false;
+    }
+}
+/** Leaves Decky's own behavior in place once nothing of Panel remains; false if it could not. */
+function releaseDecky4Adapter(state) {
+    if (state.released || state.registrations > 0 || state.composition)
+        return true;
+    if (state.failure || !reconcileDecky4Arrays(state))
+        return false;
+    return releaseDecky4Patches(state);
+}
+function removeOwnedDecky4Tab(hook, id) {
+    const matching = hook.qamState._tabs.filter((tab) => tab.id === id);
+    if (matching.some((tab) => !ownsQamTab(tab)))
+        return false;
+    if (matching.length > 0)
+        hook.removeById(id);
+    const remaining = hook.qamState._tabs;
+    return !remaining.some((tab) => tab.id === id)
+        && remaining.some((tab) => tab.id === DECKY_PLUGIN_TAB_ID);
+}
+function cleanupDecky4OwnedTabs(hook) {
+    const ids = [...new Set(hook.qamState._tabs.filter(ownsQamTab).map((tab) => tab.id))];
+    const removed = ids.every((id) => removeOwnedDecky4Tab(hook, id));
+    const state = decky4AdapterOf(hook);
+    const released = !state || releaseDecky4Adapter(state);
+    const restartRequired = !removed || !released;
+    if (restartRequired)
+        markCleanupFailure(hook);
+    return restartRequired;
+}
+function registerDecky4QuickAccessTab(hook, id, view, host, onRuntimeFailure) {
+    let mutated = false;
+    let state = null;
+    const fail = (reason, restartRequired) => {
+        if (state && !releaseDecky4Adapter(state))
+            restartRequired = true;
+        return unavailableAfterMutation(reason, hook, restartRequired);
+    };
+    try {
+        if (hook.qamState._tabs.some((tab) => tab.id === id && !ownsQamTab(tab))) {
+            return unavailableQamTab("cleanup_failed");
+        }
+        state = installDecky4Adapter(hook, host);
+        if (!state || state.failure)
+            return unavailableQamTab("unsafe_renderer");
+        mutated = hook.qamState._tabs.some((tab) => tab.id === id);
+        if (!removeOwnedDecky4Tab(hook, id))
+            return fail("cleanup_failed", mutated);
+        const previous = snapshotTabRegistry(hook.qamState._tabs);
+        const tab = { ...view, id, __pdcOwner: PDC_QAM_TAB_OWNER };
+        mutated = true;
+        try {
+            hook.add(tab);
+        }
+        catch {
+            return fail("add_failed", !removeOwnedDecky4Tab(hook, id));
+        }
+        if (state.failure)
+            return fail("add_failed", true);
+        if (!matchesTabRegistry(hook.qamState._tabs, [...previous, ...snapshotTabRegistry([tab])])) {
+            return fail("registry_mismatch", !removeOwnedDecky4Tab(hook, id));
+        }
+        lastQamTabReason = "registered";
+        state.registrations += 1;
+        if (onRuntimeFailure)
+            state.failureListeners.add(onRuntimeFailure);
+        const registered = state;
+        let disposed = false;
+        return {
+            registered: true,
+            restartRequired: false,
+            reason: "registered",
+            dispose() {
+                if (disposed)
+                    return;
+                disposed = true;
+                if (onRuntimeFailure)
+                    registered.failureListeners.delete(onRuntimeFailure);
+                registered.registrations -= 1;
+                try {
+                    const cleaned = !hook.qamState._tabs.includes(tab) || removeOwnedDecky4Tab(hook, id);
+                    if (!cleaned || !releaseDecky4Adapter(registered)) {
+                        markCleanupFailure(hook);
+                        onRuntimeFailure?.();
+                    }
+                }
+                catch {
+                    markCleanupFailure(hook);
+                }
+            },
+        };
+    }
+    catch {
+        if (mutated)
+            markCleanupFailure(hook);
+        return unavailableQamTab("unexpected_error", mutated);
+    }
+}
+function configureDecky4Composition(config, hook, host) {
+    const state = installDecky4Adapter(hook, host);
+    if (!state || state.failure || state.composition)
+        return unavailableQamComposition();
+    const registration = composeOn(state, config, host, {
+        reconcile: (recoverFailure) => reconcileDecky4Arrays(state, recoverFailure),
+        release: () => releaseDecky4Adapter(state),
+        markFailure: () => markCleanupFailure(hook),
+    });
+    if (!registration.configured)
+        releaseDecky4Adapter(state);
+    return registration;
 }
 function pluginNames(kind) {
     try {
@@ -20713,6 +21296,7 @@ function createProductionThemesDependencies() {
             write: (handoffs) => sectionHandoffStore?.write(handoffs),
         },
         cleanup: createThemeCleanupHost(),
+        classMapReload: createClassMapReload(),
     };
     return productionDependencies;
 }
@@ -20765,6 +21349,7 @@ class ThemesClient {
         this.operationLocked = false;
         this.activeRefreshes = 0;
         this.recoveryChecked = false;
+        this.classMapReloadChecked = false;
         this.recoveryPromise = null;
         this.refreshPromise = null;
         this.publicationRequestSequence = 0;
@@ -21337,9 +21922,10 @@ class ThemesClient {
         }
     }
     async runPendingRecovery() {
-        const activationRecovery = await this.dependencies.activator.reconcilePendingRecovery?.() ?? null;
+        let activationRecovery = await this.dependencies.activator.reconcilePendingRecovery?.() ?? null;
         if (this.dependencies.activator.takeAbandonedRecovery?.())
             this.update({ recoveryKeptCurrent: true });
+        activationRecovery = await this.reloadForClassMap(activationRecovery) ?? activationRecovery;
         if (this.recoveryChecked)
             return activationRecovery;
         const recoveries = await this.dependencies.installer.pendingRecoveries();
@@ -21368,6 +21954,36 @@ class ThemesClient {
         this.installReconcileFailures = 0;
         this.recoveryChecked = true;
         return reconciled;
+    }
+    // A new Steam class map rewrites installed Panel themes on disk; CSS Loader serves them only after a reset.
+    async reloadForClassMap(before) {
+        const reload = this.dependencies.classMapReload;
+        if (!reload || this.classMapReloadChecked)
+            return null;
+        this.classMapReloadChecked = true;
+        try {
+            const themes = await reload.pending();
+            if (themes.length === 0)
+                return null;
+            let reloaded = null;
+            try {
+                reloaded = await this.dependencies.adapter.restoreThemeSnapshot(before ?? await this.dependencies.adapter.requireReady(), themes);
+            }
+            catch (error) {
+                this.report("recovering", error, "class_map_reload_failed");
+            }
+            try {
+                await reload.acknowledge();
+            }
+            catch (error) {
+                this.report("recovering", error, "class_map_reload_failed");
+            }
+            return reloaded;
+        }
+        catch (error) {
+            this.report("recovering", error, "class_map_reload_failed");
+            return null;
+        }
     }
     async mutate(operation, run) {
         if (this.quietWrite)
@@ -23500,7 +24116,7 @@ function useOverlayLive(appid, optiscaler) {
     return { ...state, makoResolutionWarning, makoMultiplier, makoSpatial, makoName: makoName$1 };
 }
 
-const EMPTY$2 = { on: false, busy: false, failed: false };
+const EMPTY$3 = { on: false, busy: false, failed: false };
 // OptiScaler's counter is a blind toggle that never reports back, so Panel keeps the switch position itself:
 // stored so a Panel or Steam UI reload mid-game keeps it, and kept through brief moments without a running game
 // (resume from sleep, focus changes) instead of falling back to "off" while the counter stays on screen.
@@ -23508,7 +24124,7 @@ const STORE_KEY = "pdc:upscalers:fpsCounter";
 const GONE_AFTER_MS = 10000;
 let game = null;
 let generation = 0;
-let state$2 = EMPTY$2;
+let state$2 = EMPTY$3;
 const listeners$o = new Set();
 // sessionStorage: survives a reload of Steam's UI, gone once Steam restarts (and the game with it).
 function readStore() {
@@ -23552,10 +24168,10 @@ function syncFpsCounterSession(appid) {
         return;
     game = appid;
     generation++;
-    publish$7(appid && remembered(appid) ? { on: true, busy: false, failed: false } : EMPTY$2);
+    publish$7(appid && remembered(appid) ? { on: true, busy: false, failed: false } : EMPTY$3);
 }
 function fpsCounterSnapshot(appid) {
-    return game === appid ? state$2 : EMPTY$2;
+    return game === appid ? state$2 : EMPTY$3;
 }
 function subscribeFpsCounter(listener) {
     listeners$o.add(listener);
@@ -23599,7 +24215,7 @@ function startFpsCounterSession() {
         // Panel unloading is not the game ending: forget the session here but keep what was stored.
         game = null;
         generation++;
-        state$2 = EMPTY$2;
+        state$2 = EMPTY$3;
         for (const listener of listeners$o)
             listener();
     };
@@ -28268,14 +28884,14 @@ const Loading = () => (SP_JSX.jsx("div", { style: { display: "flex", justifyCont
 // Shared module state keeps the shell and modal's separate React roots in sync.
 
 const KEY$6 = "pdc:layout";
-const EMPTY$1 = createDefaultLayout();
+const EMPTY$2 = createDefaultLayout();
 let cache$4 = null;
 const listeners$g = new Set();
 function read$3() {
     try {
         const raw = readString(KEY$6);
         if (!raw)
-            return EMPTY$1;
+            return EMPTY$2;
         const parsed = JSON.parse(raw);
         const layout = coerceLayout(parsed);
         const migrated = JSON.stringify(layout);
@@ -28284,7 +28900,7 @@ function read$3() {
         return layout;
     }
     catch {
-        return EMPTY$1;
+        return EMPTY$2;
     }
 }
 function getLayout() {
@@ -28298,7 +28914,7 @@ function saveLayout(next) {
     listeners$g.forEach((l) => l());
 }
 function resetLayout() {
-    cache$4 = EMPTY$1;
+    cache$4 = EMPTY$2;
     removeString(KEY$6);
     listeners$g.forEach((l) => l());
 }
@@ -31132,11 +31748,11 @@ function presetConverges(preset, liveTemp) {
 
 const POLL_MS$g = 1500;
 const MAX_SAMPLES = 40;
-const EMPTY = { state: null, fanHistory: {} };
+const EMPTY$1 = { state: null, fanHistory: {} };
 // Ref-counted singleton: one poll shared by every consumer (fanRpm/temps/curve).
 class FanStateStore {
     constructor() {
-        this.monitor = EMPTY;
+        this.monitor = EMPTY$1;
         this.refs = 0;
         this.timer = null;
         this.listeners = new Set();
@@ -63118,6 +63734,296 @@ function subscribeThemeRefreshMoments(listener, sources = STEAM_SOURCES) {
     };
 }
 
+const STEAM_CLASS_BRIDGE_KEY = "__pdcSteamClassBridge";
+/** Hashed class tokens: stable (`_?` 20-22 chars), legible (`module_Name_xxxxx`) or beta (11 chars and a dash). */
+const SAMPLED_TOKEN = /^(?:_?[A-Za-z0-9_-]{20,22}|[A-Za-z0-9]+_[A-Za-z0-9]+_[A-Za-z0-9_-]{4,6}|_?[A-Za-z0-9_-]{11}-)$/;
+const COVERAGE_MAX_SAMPLE = 400;
+const COVERAGE_MIN_SAMPLE = 30;
+const IDENT_CHAR = /[A-Za-z0-9_-]/;
+function escapeIdent(value) {
+    let out = "";
+    for (let index = 0; index < value.length; index += 1) {
+        const char = value[index];
+        const code = value.charCodeAt(index);
+        if (code === 0)
+            out += "�";
+        else if ((code >= 1 && code <= 0x1f) || code === 0x7f
+            || (index === 0 && code >= 0x30 && code <= 0x39)
+            || (index === 1 && code >= 0x30 && code <= 0x39 && value[0] === "-"))
+            out += `\\${code.toString(16)} `;
+        else if (index === 0 && value.length === 1 && char === "-")
+            out += "\\-";
+        else if (code >= 0x80 || IDENT_CHAR.test(char))
+            out += char;
+        else
+            out += `\\${char}`;
+    }
+    return out;
+}
+function skipComment(text, index) {
+    const end = text.indexOf("*/", index + 2);
+    return end < 0 ? text.length : end + 2;
+}
+function skipString(text, index) {
+    const quote = text[index];
+    let cursor = index + 1;
+    while (cursor < text.length) {
+        if (text[cursor] === "\\")
+            cursor += 2;
+        else if (text[cursor] === quote || text[cursor] === "\n")
+            return cursor + 1;
+        else
+            cursor += 1;
+    }
+    return text.length;
+}
+function startsUrl(text, index) {
+    return text.slice(index, index + 4).toLowerCase() === "url("
+        && (index === 0 || !(IDENT_CHAR.test(text[index - 1]) || text[index - 1] === "\\"));
+}
+// An unquoted url() body is opaque; a quoted one resumes at its string so the usual string skipping applies.
+function skipUrl(text, index) {
+    let cursor = index + 4;
+    while (cursor < text.length && /\s/.test(text[cursor]))
+        cursor += 1;
+    if (text[cursor] === "\"" || text[cursor] === "'")
+        return cursor;
+    while (cursor < text.length && text[cursor] !== ")")
+        cursor += text[cursor] === "\\" ? 2 : 1;
+    return Math.min(cursor + 1, text.length);
+}
+// Same threshold as the Python and C# translators: shorter fragments are too ambiguous to map.
+const MIN_FRAGMENT = 8;
+const ATTRIBUTE_CLASS = /^\[\s*class\s*([~|^$*]?=)\s*(["']?)([^"'\]\s]+)\2(\s+[iIsS])?\s*\]$/;
+function rewritePrelude(selector, className, attribute) {
+    let out = "";
+    let index = 0;
+    while (index < selector.length) {
+        const char = selector[index];
+        if (char === "/" && selector.startsWith("/*", index)) {
+            const stop = skipComment(selector, index);
+            out += selector.slice(index, stop);
+            index = stop;
+        }
+        else if (char === "\"" || char === "'") {
+            const stop = skipString(selector, index);
+            out += selector.slice(index, stop);
+            index = stop;
+        }
+        else if (char === "\\") {
+            out += selector.slice(index, index + 2);
+            index += 2;
+        }
+        else if (char === "[") {
+            let stop = index + 1;
+            while (stop < selector.length && selector[stop] !== "]") {
+                if (selector[stop] === "\"" || selector[stop] === "'")
+                    stop = skipString(selector, stop);
+                else
+                    stop += selector[stop] === "\\" ? 2 : 1;
+            }
+            stop = Math.min(stop + 1, selector.length);
+            const text = selector.slice(index, stop);
+            out += attribute?.(text) ?? text;
+            index = stop;
+        }
+        else if (char === "." && index + 1 < selector.length) {
+            let stop = index + 1;
+            while (stop < selector.length
+                && (IDENT_CHAR.test(selector[stop]) || selector[stop] === "\\" || selector.charCodeAt(stop) > 0x7f))
+                stop += selector[stop] === "\\" ? 2 : 1;
+            out += className(selector.slice(index + 1, stop)) ?? selector.slice(index, stop);
+            index = stop;
+        }
+        else {
+            out += char;
+            index += 1;
+        }
+    }
+    return out;
+}
+const AT_RULE = /^(?:\s|\/\*[\s\S]*?\*\/)*@([A-Za-z-]+)/;
+/**
+ * Rewrites class selectors in a selector list or a whole stylesheet. Declarations, comments, strings,
+ * url() and at-rule preludes other than @scope stay as written.
+ */
+function rewriteSelector(text, replace, attribute) {
+    const prelude = (segment) => {
+        const atRule = AT_RULE.exec(segment);
+        return atRule && atRule[1].toLowerCase() !== "scope" ? segment : rewritePrelude(segment, replace, attribute);
+    };
+    let out = "";
+    let start = 0;
+    let index = 0;
+    let sawTerminator = false;
+    while (index < text.length) {
+        const char = text[index];
+        if (char === "/" && text.startsWith("/*", index)) {
+            index = skipComment(text, index);
+        }
+        else if (char === "\"" || char === "'") {
+            index = skipString(text, index);
+        }
+        else if (char === "\\") {
+            index += 2;
+        }
+        else if ((char === "u" || char === "U") && startsUrl(text, index)) {
+            index = skipUrl(text, index);
+        }
+        else if (char === "{" || char === ";" || char === "}") {
+            sawTerminator = true;
+            const segment = text.slice(start, index);
+            out += char === "{" ? prelude(segment) : segment;
+            out += char;
+            index += 1;
+            start = index;
+        }
+        else {
+            index += 1;
+        }
+    }
+    const rest = text.slice(start);
+    return out + (sawTerminator ? rest : prelude(rest));
+}
+function detectBundler(scope) {
+    if (Array.isArray(scope.webpackChunksteamui))
+        return "webpack";
+    let hasModuleScript = false;
+    try {
+        hasModuleScript = Boolean(scope.document?.querySelector("script[type=module]"));
+    }
+    catch {
+        hasModuleScript = false;
+    }
+    return hasModuleScript || scope.CLSTAMP !== undefined ? "vite" : "unknown";
+}
+function readClstamp(scope) {
+    const value = scope.CLSTAMP;
+    return typeof value === "string" || typeof value === "number" ? String(value) : null;
+}
+const EMPTY = { map: {}, aliases: {} };
+function createSteamClassBridge(scope, data = null) {
+    const source = data ?? EMPTY;
+    const map = source.map ?? {};
+    const aliases = source.aliases ?? {};
+    let settled = null;
+    const bundler = () => {
+        if (settled)
+            return settled;
+        const detected = detectBundler(scope);
+        if (detected !== "unknown")
+            settled = detected;
+        return detected;
+    };
+    const has = (table, key) => (Object.prototype.hasOwnProperty.call(table, key));
+    const own = (hash) => {
+        if (has(map, hash))
+            return map[hash];
+        return has(aliases, hash) ? aliases[hash] : undefined;
+    };
+    let betaNames = null;
+    const knows = (token) => {
+        if (has(map, token) || has(aliases, token))
+            return true;
+        betaNames ?? (betaNames = new Set([...Object.values(map), ...Object.values(aliases)]));
+        return betaNames.has(token);
+    };
+    const coverage = (document) => {
+        if (!document)
+            return null;
+        const tokens = new Set();
+        try {
+            for (const element of Array.from(document.querySelectorAll("[class]"))) {
+                for (const token of Array.from(element.classList)) {
+                    if (tokens.size >= COVERAGE_MAX_SAMPLE)
+                        break;
+                    if (SAMPLED_TOKEN.test(token))
+                        tokens.add(token);
+                }
+                if (tokens.size >= COVERAGE_MAX_SAMPLE)
+                    break;
+            }
+        }
+        catch {
+            return null;
+        }
+        const known = Array.from(tokens).filter(knows).length;
+        return { seen: tokens.size, known, covers: !(tokens.size >= COVERAGE_MIN_SAMPLE && known / tokens.size < 0.5) };
+    };
+    const translate = (hash) => (bundler() === "vite" ? own(hash) ?? hash : hash);
+    const fragments = new Map();
+    const betaOfFragment = (fragment) => {
+        if (!fragments.has(fragment)) {
+            const hits = Object.keys(map).filter((key) => key.includes(fragment));
+            fragments.set(fragment, hits.length === 1 ? map[hits[0]] : undefined);
+        }
+        return fragments.get(fragment);
+    };
+    const attribute = (value) => {
+        const match = ATTRIBUTE_CLASS.exec(value);
+        const beta = match
+            ? own(match[3]) ?? (match[1] === "*=" && match[3].length >= MIN_FRAGMENT ? betaOfFragment(match[3]) : undefined)
+            : undefined;
+        if (!match || beta === undefined)
+            return undefined;
+        const quote = match[2];
+        const text = match[2] ? beta : escapeIdent(beta);
+        const flag = match[4] ?? "";
+        return `[class${match[1]}${quote}${text}${quote}${flag}]`;
+    };
+    const selector = (value) => {
+        const mode = bundler();
+        if (mode === "webpack")
+            return value;
+        return rewriteSelector(value, (hash) => {
+            const beta = own(hash);
+            if (beta === undefined || beta === hash)
+                return undefined;
+            return mode === "vite" ? `.${escapeIdent(beta)}` : `:is(.${hash},.${escapeIdent(beta)})`;
+        }, mode === "vite" ? attribute : undefined);
+    };
+    return Object.freeze({
+        version: 1,
+        get bundler() { return bundler(); },
+        get clstamp() { return readClstamp(scope); },
+        translate,
+        selector,
+        translateClassMaps: (maps) => (bundler() === "vite"
+            ? maps.map((entry) => Object.freeze(Object.fromEntries(Object.entries(entry).map(([name, hash]) => [name, translate(hash)]))))
+            : maps),
+        coverage,
+        diagnostics: () => ({
+            bundler: bundler(),
+            clstamp: readClstamp(scope),
+            stableClstamp: source.stable?.clstamp ?? null,
+            betaClstamp: source.beta?.clstamp ?? null,
+            entries: Object.keys(map).length,
+            aliases: Object.keys(aliases).length,
+        }),
+    });
+}
+function installSteamClassBridge(scope, data = null) {
+    const bridge = createSteamClassBridge(scope, data);
+    Object.defineProperty(scope, STEAM_CLASS_BRIDGE_KEY, {
+        configurable: true,
+        enumerable: false,
+        value: bridge,
+    });
+    return () => {
+        const holder = scope;
+        if (holder[STEAM_CLASS_BRIDGE_KEY] === bridge)
+            delete holder[STEAM_CLASS_BRIDGE_KEY];
+    };
+}
+function isClassMapData(value) {
+    const map = value?.map;
+    return typeof map === "object" && map !== null && !Array.isArray(map);
+}
+function getSteamClassBridge(scope = globalThis) {
+    const bridge = scope[STEAM_CLASS_BRIDGE_KEY];
+    return bridge && typeof bridge === "object" ? bridge : undefined;
+}
+
 const STABLE_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SAFE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -64358,6 +65264,7 @@ function createThemeLibraryAccess(dependencies = steamDependencies()) {
 
 // CSS Loader never announces option changes; one moment's burst of signals becomes a single read.
 const REFRESH_MOMENT_SETTLE_MS = 250;
+const CLASS_MAP_TIMEOUT_MS = 5000;
 function nodeTouchesCssLoaderStyle(node) {
     if (node.nodeType === node.ELEMENT_NODE) {
         const element = node;
@@ -64464,7 +65371,9 @@ function createSteamRuntimeBridge(getSteamDocument, createManager = (doc) => new
         dispose: release,
     };
 }
-function startThemesRuntime({ artwork, options, client, getSteamDocument, getQamDocument, subscribeQamDocument, subscribePackageChanges, subscribeRefreshMoments, library = createThemeLibraryAccess(), navigation = createThemeNavigationAccess(), evaluate, log, createManager, ambient, storage, games, device, groups, actions, retireTheme, }) {
+function startThemesRuntime({ artwork, options, client, getSteamDocument, getQamDocument, subscribeQamDocument, subscribePackageChanges, subscribeRefreshMoments, library = createThemeLibraryAccess(), navigation = createThemeNavigationAccess(), evaluate, log, createManager, ambient, storage, games, device, groups, actions, retireTheme, loadClassMap, }) {
+    let releaseClassBridge = () => { };
+    let classBridgeReady = !loadClassMap;
     const qam = getQamDocument && subscribeQamDocument
         ? Object.freeze({
             getDocument: getQamDocument,
@@ -64490,6 +65399,8 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
         log,
     }), () => { void client.refresh(); });
     const reconcile = () => {
+        if (!classBridgeReady)
+            return;
         const { snapshot, runtimeInstallHold } = client.getSnapshot();
         bridge.reconcile(snapshot, runtimeInstallHold ?? undefined);
     };
@@ -64497,6 +65408,7 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
     const stopPackageWatch = subscribePackageChanges?.(() => bridge.refreshDescriptors());
     let stopped = false;
     let momentTimer;
+    let classMapTimer;
     const stopMoments = subscribeRefreshMoments?.(() => {
         if (stopped || momentTimer !== undefined || !bridge.hasRuntimes())
             return;
@@ -64506,6 +65418,25 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
                 void client.refresh();
         }, REFRESH_MOMENT_SETTLE_MS);
     });
+    if (loadClassMap) {
+        let settled = false;
+        const settle = (data) => {
+            if (stopped || settled)
+                return;
+            settled = true;
+            if (classMapTimer !== undefined)
+                clearTimeout(classMapTimer);
+            releaseClassBridge = installSteamClassBridge(globalThis, data);
+            classBridgeReady = true;
+            reconcile();
+        };
+        if (detectBundler(globalThis) === "webpack")
+            settle(null);
+        else {
+            classMapTimer = setTimeout(() => settle(null), CLASS_MAP_TIMEOUT_MS);
+            void loadClassMap().then(settle, () => settle(null));
+        }
+    }
     reconcile();
     return () => {
         if (stopped)
@@ -64516,7 +65447,10 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
         stopMoments?.();
         if (momentTimer !== undefined)
             clearTimeout(momentTimer);
+        if (classMapTimer !== undefined)
+            clearTimeout(classMapTimer);
         bridge.dispose();
+        releaseClassBridge();
     };
 }
 
@@ -64842,6 +65776,10 @@ var index = definePlugin(() => {
         recoveries: getThemeInstallRecoveries,
         acknowledge: acknowledgeThemeInstallRollback,
     });
+    const releaseClassMapReloadHost = configureClassMapReloadHost({
+        pending: getThemeClassMapReload,
+        acknowledge: acknowledgeThemeClassMapReload,
+    });
     const releaseThemeActivationJournalHost = configurePanelThemeActivationJournalHost({
         begin: beginThemeActivation,
         pending: getThemeActivationRecovery,
@@ -64971,6 +65909,10 @@ var index = definePlugin(() => {
     const stopArtworkHydration = startArtworkHydration();
     const themeGroups = createGroupsClient({ read: getThemeGroups, write: setThemeGroups, tabMaster: getTabMasterTabs }, globalThis, { doc: document });
     const stopThemesRuntime = startThemesRuntime({
+        loadClassMap: async () => {
+            const data = await getSteamClassMap();
+            return isClassMapData(data) ? data : null;
+        },
         device: { getProfileKey: getThemeDeviceProfileKey },
         artwork: {
             duo: {
@@ -65011,6 +65953,16 @@ var index = definePlugin(() => {
         groups: themeGroups,
         actions: themeActionsChannel,
     });
+    const reportClassBridge = () => {
+        const bridge = getSteamClassBridge();
+        const report = bridge?.diagnostics();
+        if (!bridge || !report)
+            return;
+        const coverage = bridge.coverage(DFL.findSP()?.document);
+        void recordSteamClassBridge({ ...report, ...(coverage ? { classesSeen: coverage.seen, classesKnown: coverage.known, coversSteam: coverage.covers } : {}) }).catch(() => undefined);
+    };
+    reportClassBridge();
+    const classBridgeReportTimer = setTimeout(reportClassBridge, 15000);
     const stopUpscalerOverlays = startUpscalerOverlays();
     const stopAmbient = startAmbient({
         gameSessions: createGameSessionPort(),
@@ -65061,6 +66013,8 @@ var index = definePlugin(() => {
             stopQamCoverWatch();
             stopThemeInteractionJournal();
             releaseThemeInstallHost();
+            releaseClassMapReloadHost();
+            clearTimeout(classBridgeReportTimer);
             releaseThemeActivationJournalHost();
             releaseThemePublicationHost();
             releaseThemeEarlyHost();
