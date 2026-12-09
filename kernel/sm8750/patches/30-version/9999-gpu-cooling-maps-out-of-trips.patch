@@ -1,0 +1,122 @@
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -7369,13 +7369,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss0_cdev: gpuss0-cdev {
+ 					trip = <&gpuss0_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss1-thermal {
+@@ -7402,13 +7402,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss1_cdev: gpuss1-cdev {
+ 					trip = <&gpuss1_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss2-thermal {
+@@ -7435,13 +7435,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss2_cdev: gpuss2-cdev {
+ 					trip = <&gpuss2_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss3-thermal {
+@@ -7468,13 +7468,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss3_cdev: gpuss3-cdev {
+ 					trip = <&gpuss3_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss4-thermal {
+@@ -7501,13 +7501,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss4_cdev: gpuss4-cdev {
+ 					trip = <&gpuss4_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss5-thermal {
+@@ -7534,13 +7534,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss5_cdev: gpuss5-cdev {
+ 					trip = <&gpuss5_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss6-thermal {
+@@ -7567,13 +7567,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss6_cdev: gpuss6-cdev {
+ 					trip = <&gpuss6_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		gpuss7-thermal {
+@@ -7600,13 +7600,13 @@
+ 					type = "critical";
+ 				};
+ 
++			};
+ 			cooling-maps {
+ 				gpuss7_cdev: gpuss7-cdev {
+ 					trip = <&gpuss7_alert>;
+ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+ 				};
+ 			};
+-			};
+ 		};
+ 
+ 		modem0-thermal {
