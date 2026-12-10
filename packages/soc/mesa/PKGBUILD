@@ -24,11 +24,27 @@ makedepends=(
 )
 # upstream considers LTO broken until explicit notice (Arch mesa does the same)
 options=(!lto)
-source=("https://archive.mesa3d.org/mesa-${_srcver}.tar.xz")
-sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961')
+source=("https://archive.mesa3d.org/mesa-${_srcver}.tar.xz"
+        "0021-tu-enable-ssbo-emulation-for-memories-in-orbit-and-uncharted-4.patch"
+        "0022-driconf-allow-ranges-to-match-a-single-value.patch"
+        "0023-driconf-support-application-versions-attribute-on-engine.patch"
+        "0024-tu-apply-tu-enable-ssbo-emulation-workaround-to-all-ue5-games.patch"
+        "0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch"
+)
+sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+            '99ef9e9d4b4855a5b932c880d74ec65101690013a326e3aeed3f37ebd1b39558'
+            '10f84c32d5c830a36bfcc9b58e762c2678f55131ff74cbb495ea0aabc9ea0625'
+            'bfb5da7c0c6e4bf9382dae6a5262bbc65b914f5dd0c412e1d8d3033124533194'
+            'ec90c78aa41d6268310ba7100c0280c2a0a08348998fd43419b763623975fb2b'
+            '4d7abc7447a8ef8c651b343b8e061421a49c48b085e30ce9a828e61231edbab8'
+)
 
 prepare() {
   cd "mesa-${_srcver}"
+  # Armada 26.3.1: SSBO emulation/MIO Adreno 7xx + driconf/vkd3d-proton fixes.
+  for p in "${srcdir}"/0021-*.patch "${srcdir}"/0022-*.patch "${srcdir}"/0023-*.patch "${srcdir}"/0024-*.patch "${srcdir}"/0025-*.patch; do
+    patch -Np1 -i "$p"
+  done
   # package release in the version string so Chromium/CEF (steamwebhelper) invalidates
   # its GPU cache across our rebuilds — same trick as Arch's mesa.
   echo "${pkgver}-pocknix${epoch}.${pkgrel}" > VERSION
