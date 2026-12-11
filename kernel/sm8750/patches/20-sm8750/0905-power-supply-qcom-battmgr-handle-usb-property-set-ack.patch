@@ -1,0 +1,10 @@
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -1800,6 +1800,7 @@
+ 		}
+ 		break;
+ 	case BATTMGR_BAT_PROPERTY_SET:
++	case BATTMGR_USB_PROPERTY_SET:
+ 		if (payload_len != sizeof(resp->intval)) {
+ 			dev_warn(battmgr->dev,
+ 				 "invalid payload length for property set: %zd\n",
