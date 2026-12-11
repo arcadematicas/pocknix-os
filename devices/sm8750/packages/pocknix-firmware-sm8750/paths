@@ -9,6 +9,7 @@ qca/gngbtfw20.mbn
 qca/gngbtnv20.bin
 qcom/sm8750/SM8750-AYN-tplg.bin
 qcom/sm8750/SM8750-KONKR-tplg.bin
+qcom/sm8750/SM8750-AYN-Portal-tplg.bin
 qcom/sm8750/adsp.mbn
 qcom/sm8750/adsp_dtb.mbn
 qcom/sm8750/ayn/odin3/adsp.mbn
