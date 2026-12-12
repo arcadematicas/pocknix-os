@@ -146,6 +146,11 @@ export STEAM_GAMESCOPE_TEARING_SUPPORTED=1
 # "el panel no reporta HDR" y no sirve; ver PENDIENTES bloque E). El HDR por defecto APAGADO
 # se resuelve aparte (sembrar el cliente con HDR off / forzar el atomo en la sesion).
 export STEAM_GAMESCOPE_HDR_SUPPORTED=1
+# La capa WSI de gamescope solo expone VK_EXT_hdr_metadata a los juegos si
+# ENABLE_HDR_WSI=1; sin esto el panel reporta HDR pero el juego no lo ve.
+export ENABLE_HDR_WSI=1
+export DXVK_HDR=1
+export PROTON_ENABLE_HDR=1
 # Identifica el panel interno (edidless) para que gamescope enganche el perfil de color/HDR de
 # /usr/share/gamescope/scripts/10-armada/ayn.icna3520.oled.lua (650 nits, gamma 2.2). Sin esto el
 # panel de la Odin no reporta HDR y el QAM no ofrece la opcion. (portado de armada-os)
