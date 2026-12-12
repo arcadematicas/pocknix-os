@@ -20,6 +20,7 @@ pkgdesc="Nuestros ficheros de sistema (perfil del panel gamescope, reglas udev, 
 arch=('any')
 url="https://github.com/arcadematicas/pocknix-odin3-support"
 license=('GPL2')
+depends=('patch')
 # OJO: los ficheros que el usuario puede tocar van a backup para no pisarlos
 install='pocknix-system-overlay.install'
 
