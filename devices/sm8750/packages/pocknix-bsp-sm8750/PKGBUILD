@@ -57,7 +57,8 @@ pkgver=0.2.0
 # -68 (2/12): UCM de auriculares. "HP Digital Playback Volume" agrupa RX_RX0/RX_RX1
 #   Digital Volume, que el kernel 7.2.15-14 capa a 84 (0 dB): con el compander del WCD939x
 #   la ganancia de PA no manda y el volumen util es el digital del RX macro (armada PR #834).
-pkgrel=70
+# -71 (12/12/2026): splash Portal con rotación 180° (DTS 270) y board rotate=left.
+pkgrel=71
 pkgdesc="CalvOS board support: SM8750 family (AYN Odin 3, KONKR Pocket FIT Elite) — board dispatch, input maps, audio UCM + Odin 3 daemons (OLED care, buttons, power/thermal, MangoHud toggle, splash, Steam UI watchdog, SteamOS session-manager shim)"
 install=pocknix-bsp-sm8750.install
 arch=('any')
