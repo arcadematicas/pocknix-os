@@ -1,0 +1,4 @@
+#!/bin/bash
+marker="${XDG_CONFIG_HOME:-$HOME/.config}/calvos/welcome.done"
+[ -f "$marker" ] && exit 0
+exec /usr/bin/calvos-welcome
