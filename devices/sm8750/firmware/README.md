@@ -125,3 +125,32 @@ so the charger drops back into TEST MODE with no error anywhere. Same trap
 * `build-image.sh` `install_local_packages()` checks the package is installed **and** that
   `qcom/sm8750/adsp_dtb.mbn` and `ath12k/WCN7860/hw2.0/amss.bin` exist under
   `/usr/lib/firmware/updates/`, and dies naming the fix otherwise.
+
+## 12/12/2026 — Portal blobs from the Android 15 dump
+
+The Odin 3 Portal's own `adsp.mbn`, `adsp_dtb.mbn` and `aw883xx_acf.bin` were extracted
+from its Android build `eng.Odin3P.20261202.184949` (`/vendor/firmware/{adsp.*,adsp_dtb.*,
+aw883xx_acf.bin}`, reassembled from the `.mdt` + `.b*` fragments with `cat` in numeric
+order). They are now committed under `qcom/sm8750/ayn/odin3portal/` (the `.gitignore`
+lets those three small files in; `adsp.mbn` stays out of git, staged from
+`vendor/calvos-firmware/` like the Odin 3 pair).
+
+| file | size | sha256 |
+|---|---|---|
+| `ayn/odin3portal/adsp.mbn` | 21.792.960 | `9f61225f1abecf7c11e673133daa3c8280d1c4b87ae39ca8e0a34e76b77fd45e` |
+| `ayn/odin3portal/adsp_dtb.mbn` | 168.620 | `3cc95e3138d9393d76e36493c79d83836c32aaac2094d51973dca30b7c9e7587` |
+| `ayn/odin3portal/aw883xx_acf.bin` | 144.920 | `45942be0fca7210c357ccfcc81fa529ca6534cc6ceaf6aa800314bcd0f3cc667` |
+| `ayn/odin3portal/soccp.mbn` | 565.192 | (already committed) |
+
+The previous vendor copy of the Portal `adsp.mbn` (21.875.080 B, sha
+`67439236…`, ArmadaOS 20261127) is kept as
+`vendor/calvos-firmware/qcom/sm8750/ayn/odin3portal/adsp.mbn.armada-20261127.bak`.
+The Android pair and the ACF are a matched set; use them together.
+
+**CDSP:** the Android dump has no `cdsp`/`cdsp_dtb` firmware under `/vendor/firmware`
+(the Portal DTS node is still `disabled`). The only CDSP blob in the package is the
+Odin 3 one at `ayn/odin3/{cdsp,cdsp_dtb}.mbn`; Portal CDSP/NPU remains pending.
+
+The full, unmodified Android extraction (vendor, odm, firmware, modules, HALs, ACDB,
+display calibration, bootanimation) lives outside git in
+`/home/fransis/odin3-portal-android-dump` on the PC/laptop, with `SHA256SUMS`.

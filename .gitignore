@@ -37,8 +37,14 @@ __pycache__/
 # (the committed override in devices/sm8750/firmware/); ayn/odin3/ is only
 # referenced for aw883xx_acf.bin (speaker amp), which ships in the ROCKNIX
 # firmware overlay. The copies here are leftovers from an earlier wrong guess.
-/devices/sm8750/firmware/qcom/sm8750/ayn/
+/devices/sm8750/firmware/qcom/sm8750/ayn/*
+!/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/
+/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/*
+!/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/adsp_dtb.mbn
+!/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/aw883xx_acf.bin
+!/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/soccp.mbn
 
 # 105 MB boot animation: kept out of git (see pocknix-odin3-support docs)
 /overlay/bootanimation-odin3.zip
+/overlay/bootanimation-odin3portal.zip
 /packages/shared/pocknix-system-overlay/rootfs/bootanimation-odin3.zip
