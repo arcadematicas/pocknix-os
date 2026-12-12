@@ -40,6 +40,7 @@ __pycache__/
 /devices/sm8750/firmware/qcom/sm8750/ayn/*
 !/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/
 /devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/*
+!/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/adsp.mbn
 !/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/adsp_dtb.mbn
 !/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/aw883xx_acf.bin
 !/devices/sm8750/firmware/qcom/sm8750/ayn/odin3portal/soccp.mbn

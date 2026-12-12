@@ -131,9 +131,9 @@ so the charger drops back into TEST MODE with no error anywhere. Same trap
 The Odin 3 Portal's own `adsp.mbn`, `adsp_dtb.mbn` and `aw883xx_acf.bin` were extracted
 from its Android build `eng.Odin3P.20261202.184949` (`/vendor/firmware/{adsp.*,adsp_dtb.*,
 aw883xx_acf.bin}`, reassembled from the `.mdt` + `.b*` fragments with `cat` in numeric
-order). They are now committed under `qcom/sm8750/ayn/odin3portal/` (the `.gitignore`
-lets those three small files in; `adsp.mbn` stays out of git, staged from
-`vendor/calvos-firmware/` like the Odin 3 pair).
+order). They are now committed under `qcom/sm8750/ayn/odin3portal/` as a matched set:
+the three small files and the 21 MB `adsp.mbn` (same treatment as the Odin 3
+ADSP, so a clean clone does not mix an old vendor ADSP with the new DTB/ACF).
 
 | file | size | sha256 |
 |---|---|---|
