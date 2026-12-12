@@ -126,26 +126,29 @@ so the charger drops back into TEST MODE with no error anywhere. Same trap
   `qcom/sm8750/adsp_dtb.mbn` and `ath12k/WCN7860/hw2.0/amss.bin` exist under
   `/usr/lib/firmware/updates/`, and dies naming the fix otherwise.
 
-## 12/12/2026 — Portal blobs from the Android 15 dump
+## 12/12/2026 — Portal firmware: Android set probed, reverted
 
-The Odin 3 Portal's own `adsp.mbn`, `adsp_dtb.mbn` and `aw883xx_acf.bin` were extracted
-from its Android build `eng.Odin3P.20261202.184949` (`/vendor/firmware/{adsp.*,adsp_dtb.*,
-aw883xx_acf.bin}`, reassembled from the `.mdt` + `.b*` fragments with `cat` in numeric
-order). They are now committed under `qcom/sm8750/ayn/odin3portal/` as a matched set:
-the three small files and the 21 MB `adsp.mbn` (same treatment as the Odin 3
-ADSP, so a clean clone does not mix an old vendor ADSP with the new DTB/ACF).
+The Portal's Android 15 blobs (`adsp.mbn`, `adsp_dtb.mbn`, `aw883xx_acf.bin`, all from
+`eng.Odin3P.20261202`) were tried in Linux and **do not boot**: the ADSP got
+
+```
+qcom_q6v5_pas 6800000.remoteproc: error -22 initializing firmware .../ayn/odin3portal/adsp_dtb.mbn
+remoteproc remoteproc1: Failed to load program segments: -22
+```
+
+so ADSP stayed offline: no sound card and no battery/charger. The previous working Portal
+set was restored from the pre-update btrfs snapshot (and is what the package ships now):
 
 | file | size | sha256 |
 |---|---|---|
-| `ayn/odin3portal/adsp.mbn` | 21.792.960 | `9f61225f1abecf7c11e673133daa3c8280d1c4b87ae39ca8e0a34e76b77fd45e` |
-| `ayn/odin3portal/adsp_dtb.mbn` | 168.620 | `3cc95e3138d9393d76e36493c79d83836c32aaac2094d51973dca30b7c9e7587` |
-| `ayn/odin3portal/aw883xx_acf.bin` | 144.920 | `45942be0fca7210c357ccfcc81fa529ca6534cc6ceaf6aa800314bcd0f3cc667` |
-| `ayn/odin3portal/soccp.mbn` | 565.192 | (already committed) |
+| `ayn/odin3portal/adsp.mbn` | 21.875.080 | `67439236b296614ca64212a7a8d6d5bdffdd62cdb54a77877a7f695c8316b8af` |
+| `ayn/odin3portal/adsp_dtb.mbn` | 167.736 | `72af3f7054c93b158381a37f91ef24689ffd5b505d2649770b58f4be272bb624` |
+| `ayn/odin3portal/aw883xx_acf.bin` | 144.920 | `252428872f6faf5e555ec3c6a6fae7b609773dcac04a438f135ac9be0aa381f9` |
+| `ayn/odin3portal/soccp.mbn` | 565.192 | `9d34942b304045fc872b79baaec9b41876eefce528d7d2d33ed1983b6b2be8bb` |
 
-The previous vendor copy of the Portal `adsp.mbn` (21.875.080 B, sha
-`67439236…`, ArmadaOS 20261127) is kept as
-`vendor/calvos-firmware/qcom/sm8750/ayn/odin3portal/adsp.mbn.armada-20261127.bak`.
-The Android pair and the ACF are a matched set; use them together.
+The Android blobs stay only in `/home/fransis/odin3-portal-android-dump` as reference;
+**do not install them on Linux**. `adsp.mbn` remains committed now because it is the matched
+Portal set, not the vendor duplicate.
 
 **CDSP:** the Android dump has no `cdsp`/`cdsp_dtb` firmware under `/vendor/firmware`
 (the Portal DTS node is still `disabled`). The only CDSP blob in the package is the
