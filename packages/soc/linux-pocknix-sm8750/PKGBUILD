@@ -33,7 +33,10 @@ pkgver=7.2.15
 # (0 dB) en la Odin 3 / Portal, y el UCM lo expone como "HP Digital Playback Volume".
 # pkgrel 15 (4/12): cierre de audio por perfiles (HiFi-Headphones), SSP/class-H y 2114/2115/
 # 2161; base suspend-safe (0620-0624/2170/2171 fuera) y 0090/0091 pendientes de validar.
-pkgrel=23
+# pkgrel 24 (13/12/2026): 0618 (drm/msm/dp: el prepare de audio DP no falla con
+# la pantalla apagada, para que PipeWire no descarte el perfil UCM "Dock") y 0007
+# (ASoC: qcom: audioreach: mascara de canales activos desde channel_map).
+pkgrel=24
 pkgdesc="SM8750 kernel (stock ${pkgver} + ROCKNIX patch stack, SoC board dtbs) — packaged from 'make kernel' output"
 arch=('aarch64')
 url="https://github.com/shuuri-labs/pocknix-os"
