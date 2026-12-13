@@ -1,0 +1,44 @@
+From: akinoniku <akinoniku@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 09:37:49 +0000
+Subject: [PATCH] usb: typec: mux: wcd939x: ignore USB mode while DP altmode is active
+
+On pmic_glink platforms both pmic_glink_altmode and the UCSI typec port
+drive the same WCD939x USBSS mode-switch. UCSI sends a bare
+TYPEC_STATE_USB for every USB-capable partner, including one already in
+DP altmode. Applying that state clears usbss->svid and rewrites the
+switches, turning the DP AUX switches off, so DPCD reads time out and
+the sink never produces an image even though HPD reported connected.
+
+Keep the DP routing when the switch is already in an altmode and the
+incoming state is a bare USB mode. A SAFE/NO_CONN transition on unplug
+still resets the routing normally.
+
+Tested on AYN Odin 3 with XREAL One/One Pro; the guard fires on every
+plug and USB stays stable.
+
+Link: https://github.com/armada-os/armada/issues/755
+Signed-off-by: akinoniku <akinoniku@users.noreply.github.com>
+---
+--- a/drivers/usb/typec/mux/wcd939x-usbss.c
++++ b/drivers/usb/typec/mux/wcd939x-usbss.c
+@@ -563,6 +563,20 @@
+ 
+ 	mutex_lock(&usbss->lock);
+ 
++	/*
++	 * On pmic_glink platforms both pmic_glink_altmode and the UCSI typec
++	 * port drive this mode-switch. UCSI sends a bare TYPEC_STATE_USB for
++	 * every USB-capable partner, including one already in DP altmode;
++	 * applying it turns the DP AUX switches off and DPCD reads time out.
++	 * Keep the DP routing; SAFE/NO_CONN on unplug still resets it.
++	 */
++	if (!state->alt && state->mode == TYPEC_STATE_USB &&
++	    usbss->svid == USB_TYPEC_DP_SID &&
++	    usbss->mode >= TYPEC_STATE_MODAL) {
++		mutex_unlock(&usbss->lock);
++		return 0;
++	}
++
+ 	if (usbss->mode != state->mode) {
+ 		usbss->mode = state->mode;
+ 
