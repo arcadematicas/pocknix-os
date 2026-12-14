@@ -1,5 +1,7 @@
 # Notas de pocknix sobre el plugin vendido "Panel de Control"
 
+- **v0.109.1** (release `panel-de-control-v0.109.1`, publicada el 2026-12-13 23:24), re-vendorizada el 14/12 desde `Panel.de.Control.zip`; incluye 0.109.0 (HUD v2 con FPS y temperaturas) y 0.109.1 (fix Cromo/`artifact_too_large` y temas). Parche ARM MAKO rebasado a `mako.py` 5.5.0: se mantiene el Renderer 5.0.0 arm64 y el resto de deltas.
+
 Plugin upstream: https://github.com/Hooandee/panel-de-control
 
 ## Versión vendida
