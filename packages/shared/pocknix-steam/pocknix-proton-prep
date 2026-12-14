@@ -100,7 +100,23 @@ apply_slr() {
   done
 }
 
+
+# Steam writes a global CompatToolMapping "0" entry for old default Proton; it makes
+# Steam refuse to install/update compatible tools. Remove it only while Steam is not
+# running (pocknix-steam runs prep before launching; --watch skips while it is up).
+fix_compat_mapping() {
+  local cfg="${STEAM}/config/config.vdf"
+  [ -f "${cfg}" ] || return 0
+  if pgrep -x steam >/dev/null 2>&1 || pgrep -x steamwebhelper >/dev/null 2>&1; then
+    return 0
+  fi
+  if grep -q '"CompatToolMapping"' "${cfg}" 2>/dev/null; then
+    python3 "${RES}/fix-compat-mapping.py" "${cfg}" >/dev/null 2>&1 || true
+  fi
+}
+
 apply() {
+  fix_compat_mapping
   prune_legacy_tools
   local entry
   for entry in "${ARM_PROTONS[@]}"; do
