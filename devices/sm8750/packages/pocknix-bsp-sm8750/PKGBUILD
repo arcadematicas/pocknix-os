@@ -66,7 +66,8 @@ pkgver=0.2.0
 #   (HiFi-Dock.conf con la ruta MultiMedia4 del DP y su DisableSequence). Va con
 #   linux-pocknix-sm8750 7.2.15-24: 0618 (el prepare de audio DP no falla con la
 #   pantalla apagada) y 0007 (mapas de canal activos de audioreach).
-pkgrel=74
+# -75 (15/12/2026): pocknix-dock-display solo en escritorio; en modo juego no lanza kscreen-doctor (evita core dumps).
+pkgrel=75
 pkgdesc="CalvOS board support: SM8750 family (AYN Odin 3, KONKR Pocket FIT Elite) — board dispatch, input maps, audio UCM + Odin 3 daemons (OLED care, buttons, power/thermal, MangoHud toggle, splash, Steam UI watchdog, SteamOS session-manager shim)"
 install=pocknix-bsp-sm8750.install
 arch=('any')
@@ -249,6 +250,8 @@ package() {
   install -Dm755 "${sd}/audio/pocknix-dp-audio"                  "${bin}/pocknix-dp-audio"
   install -Dm644 "${sd}/systemd/pocknix-dock-mode.service"       "${pkgdir}/usr/lib/systemd/system/pocknix-dock-mode.service"
   install -Dm644 "${sd}/audio/pocknix-dp-audio.service"          "${pkgdir}/usr/lib/systemd/user/pocknix-dp-audio.service"
+  install -Dm755 "${sd}/tools/pocknix-dock-display"              "${bin}/pocknix-dock-display"
+  install -Dm644 "${sd}/systemd/pocknix-dock-display.service"    "${pkgdir}/usr/lib/systemd/user/pocknix-dock-display.service"
 
   # --- calvOS-doctor: informe de diagnostico redactado (local o al colector) ---
   # Recoge kernel/paquetes/audio/panel/bateria/logs, redacta rutas, usuario, hostname, MAC e IP,
@@ -426,4 +429,6 @@ package() {
     "${pkgdir}/usr/lib/systemd/user/default.target.wants/pocknix-steamos-manager.service"
   ln -sf "../pocknix-dp-audio.service" \
     "${pkgdir}/usr/lib/systemd/user/default.target.wants/pocknix-dp-audio.service"
+  ln -sf "../pocknix-dock-display.service" \
+    "${pkgdir}/usr/lib/systemd/user/default.target.wants/pocknix-dock-display.service"
 }
