@@ -1380,6 +1380,7 @@ function createArtworkStore(name, options = {}) {
     let ready = false;
     let editor = null;
     let attachedThemes = 0;
+    let editorGeneration = 0;
     let stopAttachedHydration = null;
     const listeners = new Set();
     const notify = () => {
@@ -1500,6 +1501,8 @@ function createArtworkStore(name, options = {}) {
                     return;
                 released = true;
                 attachedThemes--;
+                if (!attachedThemes)
+                    editorGeneration++;
                 if (attachedThemes === 0 && stopAttachedHydration) {
                     stopAttachedHydration();
                     stopAttachedHydration = null;
@@ -1515,10 +1518,13 @@ function createArtworkStore(name, options = {}) {
         getCustom: (id) => cache[id] ? { ...cache[id] } : null,
         registerEditor: (open) => {
             editor = open;
-            return () => { if (editor === open)
-                editor = null; };
+            return () => { if (editor === open) {
+                editor = null;
+                editorGeneration++;
+            } };
         },
         themeActive: () => attachedThemes > 0,
+        editorGeneration: () => editorGeneration,
         startHydration: () => startHydration(),
         access,
     };
@@ -1533,6 +1539,7 @@ const saveArtwork = duo.save;
 const getGeneralArtwork = duo.getGeneral;
 const getCustomArtwork = duo.getCustom;
 const registerArtworkEditor = duo.registerEditor;
+const artworkEditorGeneration = duo.editorGeneration;
 /** True while a cover-owning theme is mounted with the bridge: only then do game menus offer the cover editor. */
 const artworkThemeActive = duo.themeActive;
 const artworkAccess = duo.access;
@@ -1542,12 +1549,12 @@ const startArtworkHydration = duo.startHydration;
 // panel chrome all render into it; the plugin's `document` global is a different
 // one (see FocusRoot). Consumers that must reach the surrounding panel read it here.
 let current$5 = null;
-const listeners$t = new Set();
+const listeners$s = new Set();
 function setQamDocument(doc) {
     if (doc === current$5)
         return;
     current$5 = doc;
-    for (const l of listeners$t) {
+    for (const l of listeners$s) {
         try {
             l(doc);
         }
@@ -1558,7 +1565,7 @@ function getQamDocument() {
     return current$5;
 }
 function onQamDocument(cb) {
-    listeners$t.add(cb);
+    listeners$s.add(cb);
     if (current$5) {
         try {
             cb(current$5);
@@ -1566,7 +1573,7 @@ function onQamDocument(cb) {
         catch { }
     }
     return () => {
-        listeners$t.delete(cb);
+        listeners$s.delete(cb);
     };
 }
 
@@ -1785,13 +1792,13 @@ function format(template, params) {
     return template.replace(/\{(\w+)\}/g, (match, key) => key in params ? String(params[key]) : match);
 }
 
-const listeners$s = new Set();
+const listeners$r = new Set();
 function subscribePowerOwnershipChanged(listener) {
-    listeners$s.add(listener);
-    return () => { listeners$s.delete(listener); };
+    listeners$r.add(listener);
+    return () => { listeners$r.delete(listener); };
 }
 function notifyPowerOwnershipChanged(owner) {
-    for (const listener of listeners$s)
+    for (const listener of listeners$r)
         listener(owner);
 }
 
@@ -2146,6 +2153,7 @@ const addUpscalerUserFile = callable("add_upscaler_user_file");
 const removeUpscalerUserFile = callable("remove_upscaler_user_file");
 const getUpscalerModCandidates = callable("get_upscaler_mod_candidates");
 const addUpscalerMod = callable("add_upscaler_mod");
+const setEclipseMod = callable("set_upscaler_eclipse_mod");
 const removeUpscalerMod = callable("remove_upscaler_mod");
 const setUpscalersExe = callable("set_upscalers_exe");
 const installUpscaler = callable("install_upscaler");
@@ -3096,6 +3104,11 @@ const it$4 = {
     "up.userFile.avoid": "La {version} non si carica; quella buona è la {recommended}",
     "up.userFile.recommended": "Consigliata: {version}",
     "up.mod.add": "Aggiungi una mod",
+    "up.eclipse.enable": "Attiva la mod Eclipse",
+    "up.eclipse.disable": "Disattiva la mod Eclipse",
+    "up.eclipse.older": "La mod è per una versione precedente del gioco. Puoi provarla comunque.",
+    "up.eclipse.changed": "L’installazione è cambiata. Disattiva la mod prima di riprovare.",
+    "up.eclipse.failed": "Modifica non riuscita. Controlla l’archivio della mod e lo spazio disponibile.",
     "up.mod.title": "Mod del gioco",
     "up.mod.named": "Mod {name}",
     "up.mod.required": "Necessaria per l'upscaling",
@@ -3112,7 +3125,7 @@ const it$4 = {
     "up.error.mod_conflict": "Questa mod include file di OptiScaler: usa la versione senza OptiScaler",
     "up.error.mod_layout": "Questa mod si sparge nella cartella del gioco; installala a mano",
     "up.mod.apply": "Reinstalla per applicarla",
-    "up.error.mod_unsafe": "L'archivio ha percorsi non validi o è troppo grande",
+    "up.error.mod_unsafe": "Il file ha percorsi non validi o è troppo grande",
     "up.error.watch_expired": "Nessun file è arrivato in Download in 15 minuti. Scaricalo di nuovo o scegli il file",
     "up.error.mod_unreadable": "Impossibile leggere il file",
     "up.error.user_file_wrong": "Quel file non è quello che serve a questo gioco",
@@ -4985,6 +4998,11 @@ const de$4 = {
     "up.userFile.avoid": "{version} lädt nicht; {recommended} funktioniert",
     "up.userFile.recommended": "Empfohlen: {version}",
     "up.mod.add": "Mod hinzufügen",
+    "up.eclipse.enable": "Eclipse-Mod aktivieren",
+    "up.eclipse.disable": "Eclipse-Mod deaktivieren",
+    "up.eclipse.older": "Die Mod ist für eine ältere Spielversion. Du kannst sie trotzdem ausprobieren.",
+    "up.eclipse.changed": "Die Installation hat sich geändert. Deaktiviere die Mod vor einem neuen Versuch.",
+    "up.eclipse.failed": "Die Änderung konnte nicht angewendet werden. Prüfe das Mod-Archiv und den freien Speicherplatz.",
     "up.mod.title": "Spiel-Mod",
     "up.mod.named": "Mod {name}",
     "up.mod.required": "Zum Hochskalieren erforderlich",
@@ -5001,7 +5019,7 @@ const de$4 = {
     "up.error.mod_conflict": "Diese Mod bringt OptiScaler-Dateien mit: nimm die Version ohne OptiScaler",
     "up.error.mod_layout": "Diese Mod verteilt sich über den Spielordner; installiere sie von Hand",
     "up.mod.apply": "Neu installieren, um sie anzuwenden",
-    "up.error.mod_unsafe": "Das Archiv hat ungültige Pfade oder ist zu groß",
+    "up.error.mod_unsafe": "Die Datei hat ungültige Pfade oder ist zu groß",
     "up.error.watch_expired": "In 15 Minuten ist keine Datei in Downloads angekommen. Lade sie erneut herunter oder wähle die Datei aus",
     "up.error.mod_unreadable": "Diese Datei kann nicht gelesen werden",
     "up.error.user_file_wrong": "Diese Datei ist nicht die, die dieses Spiel braucht",
@@ -5220,6 +5238,10 @@ const de$4 = {
     "themes.health.steam_scale.detail": "Aktuelle Skalierung {scale}; Standard ist {auto}.",
     "themes.health.resolution.title": "Auflösung weicht vom Bildschirm ab",
     "themes.health.resolution.detail": "Steam wird mit {drawn} gezeichnet; der Bildschirm hat {panel}.",
+    "themes.health.reduced_motion.title": "Reduzierte Bewegung in Duo",
+    "themes.health.cromo_reduced_motion.title": "Reduzierte Bewegung in Cromo",
+    "themes.health.cromo_reduced_motion.detail": "Laut Steam ist die Bewegungsreduzierung aktiv. Cromo berücksichtigt diese Einstellung und wechselt die Cover ohne Übergang.",
+    "themes.health.reduced_motion.detail": "Steam fordert reduzierte Bewegung an. Wähle in den Duo-Einstellungen Menü- und Ladeanimationen → Ein, um Übergänge nur in Duo zu aktivieren. Fehlt die Option, aktualisiere Duo.",
     "themes.health.external_display.title": "Externer Bildschirm",
     "themes.health.external_display.detail": "Ein externer Bildschirm ändert Skalierung und Größe; Themes werden auf dem eingebauten Bildschirm getestet.",
     "themes.health.steam_beta.title": "Steam-Beta",
@@ -7001,6 +7023,11 @@ const ptBR$4 = {
     "up.userFile.avoid": "A {version} não carrega; a que funciona é a {recommended}",
     "up.userFile.recommended": "Recomendada: {version}",
     "up.mod.add": "Adicionar um mod",
+    "up.eclipse.enable": "Ativar mod Eclipse",
+    "up.eclipse.disable": "Desativar mod Eclipse",
+    "up.eclipse.older": "O mod é para uma versão anterior do jogo. Você ainda pode testá-lo.",
+    "up.eclipse.changed": "A instalação mudou. Desative o mod antes de tentar novamente.",
+    "up.eclipse.failed": "Não foi possível aplicar a alteração. Confira o arquivo do mod e o espaço disponível.",
     "up.mod.title": "Mod do jogo",
     "up.mod.named": "Mod {name}",
     "up.mod.required": "Obrigatório para escalonar",
@@ -7236,6 +7263,10 @@ const ptBR$4 = {
     "themes.health.steam_scale.detail": "Escala atual {scale}; a padrão é {auto}.",
     "themes.health.resolution.title": "Resolução diferente da tela",
     "themes.health.resolution.detail": "A Steam é desenhada em {drawn}; a tela é {panel}.",
+    "themes.health.reduced_motion.title": "Movimento reduzido no Duo",
+    "themes.health.cromo_reduced_motion.title": "Movimento reduzido no Cromo",
+    "themes.health.cromo_reduced_motion.detail": "O Steam informa que a redução de movimento está ativa. O Cromo respeita essa preferência e troca as capas sem deslizá-las.",
+    "themes.health.reduced_motion.detail": "O Steam solicita movimento reduzido. Para restaurar as transições apenas no Duo, selecione Animações dos menus e do carregamento → Ativadas nas configurações do Duo. Se a opção não aparecer, atualize o Duo.",
     "themes.health.external_display.title": "Tela externa",
     "themes.health.external_display.detail": "Com uma tela externa a escala e o tamanho mudam; os temas são testados na tela integrada.",
     "themes.health.steam_beta.title": "Steam beta",
@@ -9017,6 +9048,11 @@ const fr$4 = {
     "up.userFile.avoid": "La {version} ne se charge pas ; la bonne est la {recommended}",
     "up.userFile.recommended": "Recommandée : {version}",
     "up.mod.add": "Ajouter un mod",
+    "up.eclipse.enable": "Activer le mod Eclipse",
+    "up.eclipse.disable": "Désactiver le mod Eclipse",
+    "up.eclipse.older": "Le mod est prévu pour une ancienne version du jeu. Vous pouvez quand même l’essayer.",
+    "up.eclipse.changed": "L’installation a changé. Désactivez le mod avant de réessayer.",
+    "up.eclipse.failed": "Impossible d’appliquer la modification. Vérifiez le fichier du mod et l’espace disponible.",
     "up.mod.title": "Mod du jeu",
     "up.mod.named": "Mod {name}",
     "up.mod.required": "Indispensable pour la mise à l’échelle",
@@ -9033,7 +9069,7 @@ const fr$4 = {
     "up.error.mod_conflict": "Ce mod contient des fichiers d’OptiScaler : utilisez la version sans OptiScaler",
     "up.error.mod_layout": "Ce mod se répartit dans le dossier du jeu ; installez-le à la main",
     "up.mod.apply": "Réinstaller pour l’appliquer",
-    "up.error.mod_unsafe": "Cette archive contient des chemins non valides ou est trop grande",
+    "up.error.mod_unsafe": "Ce fichier contient des chemins non valides ou est trop volumineux",
     "up.error.watch_expired": "Aucun fichier n'est arrivé dans Téléchargements en 15 minutes. Téléchargez-le à nouveau ou choisissez le fichier",
     "up.error.mod_unreadable": "Impossible de lire ce fichier",
     "up.error.user_file_wrong": "Ce fichier n'est pas celui dont ce jeu a besoin",
@@ -9252,6 +9288,10 @@ const fr$4 = {
     "themes.health.steam_scale.detail": "Échelle actuelle : {scale} ; par défaut : {auto}.",
     "themes.health.resolution.title": "Résolution différente de celle de l'écran",
     "themes.health.resolution.detail": "Steam s'affiche en {drawn} ; l'écran est en {panel}.",
+    "themes.health.reduced_motion.title": "Animations réduites dans Duo",
+    "themes.health.cromo_reduced_motion.title": "Animations réduites dans Cromo",
+    "themes.health.cromo_reduced_motion.detail": "Steam indique que la réduction des mouvements est activée. Cromo respecte ce réglage en changeant les jaquettes sans les faire défiler.",
+    "themes.health.reduced_motion.detail": "Steam demande de réduire les animations. Pour les rétablir uniquement dans Duo, choisissez Animations des menus et du chargement → Activées dans ses réglages. Si l’option manque, mettez Duo à jour.",
     "themes.health.external_display.title": "Écran externe",
     "themes.health.external_display.detail": "Un écran externe modifie l'échelle et la taille ; les thèmes sont testés sur l'écran intégré.",
     "themes.health.steam_beta.title": "Steam en bêta",
@@ -12564,6 +12604,11 @@ const es$3 = {
     "up.userFile.avoid": "La {version} no carga; la buena es la {recommended}",
     "up.userFile.recommended": "Recomendada: {version}",
     "up.mod.add": "Añadir un mod",
+    "up.eclipse.enable": "Habilitar mod de Eclipse",
+    "up.eclipse.disable": "Desactivar mod de Eclipse",
+    "up.eclipse.older": "El mod es para una versión anterior del juego. Puedes probarlo igualmente.",
+    "up.eclipse.changed": "La instalación ha cambiado. Desactiva el mod antes de volver a probarlo.",
+    "up.eclipse.failed": "No se pudo aplicar el cambio. Comprueba el archivo del mod y el espacio disponible.",
     "up.mod.title": "Mod del juego",
     "up.mod.named": "Mod {name}",
     "up.mod.required": "Obligatorio para escalar",
@@ -12799,6 +12844,10 @@ const es$3 = {
     "themes.health.steam_scale.detail": "Escala actual {scale}; la de serie es {auto}.",
     "themes.health.resolution.title": "Resolución distinta a la de la pantalla",
     "themes.health.resolution.detail": "Steam se dibuja a {drawn}; la pantalla es {panel}.",
+    "themes.health.reduced_motion.title": "Movimiento reducido en Duo",
+    "themes.health.cromo_reduced_motion.title": "Movimiento reducido en Cromo",
+    "themes.health.cromo_reduced_motion.detail": "Steam indica que está activo el movimiento reducido. Cromo cambia de carátula sin deslizarla para respetar esa preferencia.",
+    "themes.health.reduced_motion.detail": "Steam pide reducir el movimiento. Para recuperar las transiciones solo en Duo, elige «Animaciones de menús y carga → Activadas» en sus ajustes. Si no aparece, actualiza Duo.",
     "themes.health.external_display.title": "Pantalla externa",
     "themes.health.external_display.detail": "Con una pantalla externa cambian la escala y el tamaño; los temas se prueban en la pantalla integrada.",
     "themes.health.steam_beta.title": "Steam en beta",
@@ -14603,6 +14652,11 @@ const en$3 = {
     "up.userFile.avoid": "{version} doesn't load; {recommended} is the one that works",
     "up.userFile.recommended": "Recommended: {version}",
     "up.mod.add": "Add a mod",
+    "up.eclipse.enable": "Enable Eclipse mod",
+    "up.eclipse.disable": "Disable Eclipse mod",
+    "up.eclipse.older": "The mod is for an older game version. You can still try it.",
+    "up.eclipse.changed": "The installation has changed. Disable the mod before trying again.",
+    "up.eclipse.failed": "Couldn’t apply the change. Check the mod archive and available space.",
     "up.mod.title": "Game mod",
     "up.mod.named": "{name} mod",
     "up.mod.required": "Required to upscale",
@@ -14619,7 +14673,7 @@ const en$3 = {
     "up.error.mod_conflict": "That mod ships OptiScaler's files: use the version without OptiScaler",
     "up.error.mod_layout": "That mod spreads across the game folder; install it by hand",
     "up.mod.apply": "Reinstall to apply it",
-    "up.error.mod_unsafe": "That archive has invalid paths or is too large",
+    "up.error.mod_unsafe": "That file has invalid paths or is too large",
     "up.error.watch_expired": "No file reached Downloads in 15 minutes. Download it again or choose the file",
     "up.error.mod_unreadable": "That file can't be read",
     "up.error.user_file_wrong": "That file isn't the one this game needs",
@@ -14838,6 +14892,10 @@ const en$3 = {
     "themes.health.steam_scale.detail": "Current scale {scale}; the default is {auto}.",
     "themes.health.resolution.title": "Resolution differs from the screen",
     "themes.health.resolution.detail": "Steam is drawn at {drawn}; the screen is {panel}.",
+    "themes.health.reduced_motion.title": "Reduced motion in Duo",
+    "themes.health.cromo_reduced_motion.title": "Reduced motion in Cromo",
+    "themes.health.cromo_reduced_motion.detail": "Steam reports that reduced motion is on. Cromo respects this preference by switching covers without sliding them.",
+    "themes.health.reduced_motion.detail": "Steam requests reduced motion. In Duo settings, choose Menu and loading animations → On to restore transitions just in Duo. Update Duo if the option is missing.",
     "themes.health.external_display.title": "External display",
     "themes.health.external_display.detail": "An external display changes scale and size; themes are tested on the built-in screen.",
     "themes.health.steam_beta.title": "Steam beta",
@@ -15952,6 +16010,10 @@ const themeIt = {
     "themes.health.steam_scale.detail": "Scala attuale {scale}; quella predefinita è {auto}.",
     "themes.health.resolution.title": "Risoluzione diversa da quella dello schermo",
     "themes.health.resolution.detail": "Steam è disegnato a {drawn}; lo schermo è {panel}.",
+    "themes.health.reduced_motion.title": "Movimento ridotto in Duo",
+    "themes.health.cromo_reduced_motion.title": "Movimento ridotto in Cromo",
+    "themes.health.cromo_reduced_motion.detail": "Steam segnala che la riduzione del movimento è attiva. Cromo rispetta questa preferenza cambiando le copertine senza farle scorrere.",
+    "themes.health.reduced_motion.detail": "Steam richiede il movimento ridotto. Per riattivare le transizioni solo in Duo, scegli Animazioni dei menu e del caricamento → Attivate nelle sue impostazioni. Se manca l’opzione, aggiorna Duo.",
     "themes.health.external_display.title": "Schermo esterno",
     "themes.health.external_display.detail": "Con uno schermo esterno cambiano scala e dimensioni; i temi sono provati sullo schermo integrato.",
     "themes.health.steam_beta.title": "Steam beta",
@@ -16203,28 +16265,38 @@ function openGameArtworkEditor(appId) {
         return false;
     if (appId !== undefined && (!Number.isSafeInteger(appId) || appId <= 0))
         return false;
-    try {
-        editorOpen$1 = true;
-        void loadArtwork().then(() => {
+    editorOpen$1 = true;
+    const release = () => { editorOpen$1 = false; };
+    const open = async () => {
+        const generation = artworkEditorGeneration();
+        const route = window.location.href;
+        await loadArtwork().catch(() => { });
+        if (generation !== artworkEditorGeneration() || route !== window.location.href)
+            return release();
+        try {
             const doc = DFL.findSP()?.document;
             const event = doc?.createEvent("CustomEvent");
-            event?.initCustomEvent("pdc-duo-artwork-open", false, true, { appId, onClose: () => { editorOpen$1 = false; } });
+            event?.initCustomEvent("pdc-duo-artwork-open", false, true, { appId, onClose: release });
             if (doc && event && !doc.dispatchEvent(event)) {
-                DFL.Navigation.CloseSideMenus();
+                try {
+                    DFL.Navigation.CloseSideMenus();
+                }
+                catch {
+                    recordUiEvent$1("themes", "artwork_menu_close_failed", {}, false);
+                }
                 return;
             }
-            showModal(SP_JSX.jsx(ArtworkEditor, { appId: appId }), window, { fnOnClose: () => { editorOpen$1 = false; } });
-        }).catch(() => {
-            recordUiEvent$1("themes", "artwork_editor_failed", {}, false);
-            showModal(SP_JSX.jsx(ArtworkEditor, { appId: appId }), window, { fnOnClose: () => { editorOpen$1 = false; } });
-        });
-        return true;
-    }
-    catch {
-        editorOpen$1 = false;
-        recordUiEvent$1("themes", "artwork_editor_failed", {}, false);
-        return false;
-    }
+        }
+        catch {
+            recordUiEvent$1("themes", "artwork_editor_fallback", {}, false);
+        }
+        showModal(SP_JSX.jsx(ArtworkEditor, { appId: appId }), window, { fnOnClose: release });
+    };
+    void open().catch(() => {
+        release();
+        recordUiEvent$1("themes", "artwork_editor_failed", { stage: "modal", released: true }, false);
+    });
+    return true;
 }
 function GameArtworkEditorButton({ onOpen, disabled = false }) {
     const { t } = useI18n();
@@ -16729,7 +16801,7 @@ let selection = THEME_ACCENT_ID;
 let themeRgb = null;
 let current$4 = DEFAULT_ACCENT;
 let currentRgb = hexToRgbTriplet(current$4.hex);
-const listeners$r = new Set();
+const listeners$q = new Set();
 function recompute() {
     const next = selection !== THEME_ACCENT_ID
         ? resolveAccent(selection)
@@ -16738,7 +16810,7 @@ function recompute() {
         return;
     current$4 = next;
     currentRgb = hexToRgbTriplet(next.hex);
-    listeners$r.forEach((l) => l());
+    listeners$q.forEach((l) => l());
 }
 function getAccentId() {
     return `${current$4.id}:${current$4.hex}`;
@@ -16758,9 +16830,9 @@ function themeAccentHex() {
     return themeRgb ? rgbTripletToHex(themeRgb) : null;
 }
 function subscribeAccent(cb) {
-    listeners$r.add(cb);
+    listeners$q.add(cb);
     return () => {
-        listeners$r.delete(cb);
+        listeners$q.delete(cb);
     };
 }
 function currentAccentHex() {
@@ -16874,13 +16946,13 @@ function readThemeTokens(doc) {
 }
 let current$3 = { color: {}, radius: {} };
 let version$2 = 0;
-const listeners$q = new Set();
+const listeners$p = new Set();
 function applyThemeTokens(next) {
     if (JSON.stringify(next) === JSON.stringify(current$3))
         return;
     current$3 = next;
     version$2++;
-    listeners$q.forEach((l) => l());
+    listeners$p.forEach((l) => l());
 }
 function themeColorOverride(name) {
     return current$3.color[name];
@@ -16898,9 +16970,9 @@ function getThemeTokensVersion() {
     return version$2;
 }
 function subscribeThemeTokens(cb) {
-    listeners$q.add(cb);
+    listeners$p.add(cb);
     return () => {
-        listeners$q.delete(cb);
+        listeners$p.delete(cb);
     };
 }
 
@@ -17423,6 +17495,11 @@ function steamDisplayState(settings, view, documents = []) {
     const innerWidth = finiteNumber(view?.innerWidth);
     const innerHeight = finiteNumber(view?.innerHeight);
     const cssLoaderStyles = countCssLoaderStyles(documents);
+    let reducedMotion = null;
+    try {
+        reducedMotion = flag(view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    }
+    catch { /* The Steam window may be closing. */ }
     return {
         scale: finiteNumber(settings?.flCurrentDisplayScaleFactor),
         autoScale: finiteNumber(settings?.flAutoDisplayScaleFactor),
@@ -17430,6 +17507,7 @@ function steamDisplayState(settings, view, documents = []) {
         external: flag(settings?.bDisplayIsExternal),
         beta: flag(settings?.bIsInClientBeta),
         pixelRatio,
+        reducedMotion,
         width: pixelRatio && innerWidth ? Math.round(innerWidth * pixelRatio) : null,
         height: pixelRatio && innerHeight ? Math.round(innerHeight * pixelRatio) : null,
         cssLoaderStyles,
@@ -17443,6 +17521,7 @@ function displayReport(display) {
         external: display.external,
         beta: display.beta,
         pixel_ratio: display.pixelRatio,
+        reduced_motion: display.reducedMotion,
         width: display.width,
         height: display.height,
         css_loader_styles: display.cssLoaderStyles,
@@ -17504,6 +17583,13 @@ interfaceThemes = keep) {
         && display.autoScale !== null
         && Math.abs(display.scale - display.autoScale) > SCALE_TOLERANCE) {
         findings.push({ id: "steam_scale", severity: "setting", scale: display.scale, autoScale: display.autoScale });
+    }
+    const duo = enabled.find(theme => theme.name === "Hooandee Duo");
+    if (display.reducedMotion && enabled.some(theme => theme.name === "Hooandee Cromo")) {
+        findings.push({ id: "cromo_reduced_motion", severity: "setting" });
+    }
+    if (display.reducedMotion && duo && !duo.patches.some(patch => patch.name === "Animaciones de menús y carga" && patch.value === "Activadas")) {
+        findings.push({ id: "reduced_motion", severity: "setting" });
     }
     if (display.external === true) {
         findings.push({ id: "external_display", severity: "info" });
@@ -17763,6 +17849,17 @@ function themeSurfaceReport(view) {
     if (!view || !doc)
         return {};
     const report = { vw: Math.round(view.innerWidth), vh: Math.round(view.innerHeight) };
+    // Cromo mounts beside Steam's root, outside the native carousel counted below.
+    const cromo = doc.querySelector("main.cromo");
+    report.cromo_mounted = !!cromo;
+    if (cromo) {
+        report.cromo_webgl = cromo.dataset.webgl === "true";
+        report.cromo_visible = !!rectOf(cromo) && view.getComputedStyle(cromo).visibility === "visible";
+        report.cromo_reduced_motion = view.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? null;
+        report.cromo_gpu_retries = reportInteger(Number(cromo.dataset.gpuRetries ?? 0));
+        report.cromo_ambient = !!report.cromo_visible && !!report.cromo_webgl && cromo.dataset.view === "home"
+            && !cromo.dataset.surface && cromo.hasAttribute("data-ambient");
+    }
     const navigation = navigationReport();
     if (navigation)
         report.navigation = navigation;
@@ -24196,18 +24293,18 @@ function onQamLeftEdge(doc, handler) {
 /** How far down from the top of the screen the custom HUD reaches at the top centre, in CSS pixels of Steam's main
  *  window: Panel's own in-game notices sit below it instead of on top of it. Zero when nothing is there. */
 let reach = 0;
-const listeners$p = new Set();
+const listeners$o = new Set();
 const topCentreReach = () => reach;
 function setTopCentreReach(next) {
     const rounded = Math.max(0, Math.round(next));
     if (rounded === reach)
         return;
     reach = rounded;
-    listeners$p.forEach((wake) => wake());
+    listeners$o.forEach((wake) => wake());
 }
 function onTopCentreReach(wake) {
-    listeners$p.add(wake);
-    return () => { listeners$p.delete(wake); };
+    listeners$o.add(wake);
+    return () => { listeners$o.delete(wake); };
 }
 
 /**
@@ -24289,11 +24386,17 @@ function steamUi() {
 /** Over a running game Steam's own page stays on this route, also while a side menu (quick access, main menu) is open
  *  beside the game; the library and the game's page have routes of their own. */
 const GAME_ROUTE = "/apprunning";
+function mainWindow$4() {
+    const { SteamUIStore } = globalThis;
+    return SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance;
+}
 function onGameRoute() {
     try {
-        const path = globalThis
-            .SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.m_locationPathname;
-        return typeof path === "string" && path.startsWith(GAME_ROUTE);
+        const main = mainWindow$4();
+        if (!main?.m_locationPathname?.startsWith(GAME_ROUTE))
+            return false;
+        // Exit confirmations keep /apprunning, but the HUD would cover their actions.
+        return !main.BrowserWindow?.document.querySelector(".FullModalOverlay .ModalOverlayContent.active .GenericDialogBase");
     }
     catch {
         return false;
@@ -24355,9 +24458,7 @@ function createSteamFocusPort(read = steamUi, gameRoute = onGameRoute) {
 }
 function focusedAppValue() {
     try {
-        const store = globalThis
-            .SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.m_CompositionStateStore;
-        return store?.GetCurrentlyFocusedAppidSubscribableValue?.() ?? null;
+        return mainWindow$4()?.m_CompositionStateStore?.GetCurrentlyFocusedAppidSubscribableValue?.() ?? null;
     }
     catch {
         return null;
@@ -24484,7 +24585,7 @@ const GONE_AFTER_MS = 10000;
 let game = null;
 let generation = 0;
 let state$2 = EMPTY$4;
-const listeners$o = new Set();
+const listeners$n = new Set();
 // sessionStorage: survives a reload of Steam's UI, gone once Steam restarts (and the game with it).
 function readStore() {
     try {
@@ -24519,7 +24620,7 @@ function publish$7(next) {
     state$2 = next;
     if (!next.busy)
         remember$1();
-    for (const listener of listeners$o)
+    for (const listener of listeners$n)
         listener();
 }
 function syncFpsCounterSession(appid) {
@@ -24533,8 +24634,8 @@ function fpsCounterSnapshot(appid) {
     return game === appid ? state$2 : EMPTY$4;
 }
 function subscribeFpsCounter(listener) {
-    listeners$o.add(listener);
-    return () => { listeners$o.delete(listener); };
+    listeners$n.add(listener);
+    return () => { listeners$n.delete(listener); };
 }
 async function toggleFpsCounter(appid, press) {
     if (game !== appid)
@@ -24575,7 +24676,7 @@ function startFpsCounterSession() {
         game = null;
         generation++;
         state$2 = EMPTY$4;
-        for (const listener of listeners$o)
+        for (const listener of listeners$n)
             listener();
     };
 }
@@ -25941,7 +26042,7 @@ function upscalerErrorCode(error) {
 
 const POLL_MS$h = 250;
 const MAX_MISSED_STATUS_READS = 3;
-const listeners$n = new Set();
+const listeners$m = new Set();
 const tracked = new Set();
 const transitions = new Map();
 const installRequests = new Map();
@@ -26188,8 +26289,8 @@ async function resumeGeInstall() {
     }
 }
 function onJobUpdate(listener) {
-    listeners$n.add(listener);
-    return () => { listeners$n.delete(listener); };
+    listeners$m.add(listener);
+    return () => { listeners$m.delete(listener); };
 }
 /** Wait for the tracked installer and its launch write; a timeout must not race a live installer. */
 function waitForJobCompletion(jobId) {
@@ -26208,7 +26309,7 @@ function waitForJobCompletion(jobId) {
     });
 }
 function emit$3(update) {
-    for (const listener of listeners$n)
+    for (const listener of listeners$m)
         listener(update);
 }
 async function applyLaunch(job, game, gePlan) {
@@ -26314,7 +26415,7 @@ let installs = {};
 let engineCovers = {};
 let sectionOpen = false;
 let ghost = null;
-const listeners$m = new Set();
+const listeners$l = new Set();
 let overviewRequest = 0;
 let overviewPublished = 0;
 async function refreshOverview(accept) {
@@ -26326,7 +26427,7 @@ async function refreshOverview(accept) {
     }
 }
 function emit$2() {
-    for (const listener of [...listeners$m]) {
+    for (const listener of [...listeners$l]) {
         try {
             listener();
         }
@@ -26376,8 +26477,8 @@ function useCoverLabels() {
     SP_REACT.useEffect(() => {
         const update = () => { setEngines(engineCovers); setShown(readCoverBadges()); };
         update();
-        listeners$m.add(update);
-        return () => { listeners$m.delete(update); };
+        listeners$l.add(update);
+        return () => { listeners$l.delete(update); };
     }, []);
     return SP_REACT.useMemo(() => shown ? { ...engines, ...installed } : NO_COVERS, [engines, installed, shown]);
 }
@@ -26404,8 +26505,8 @@ function subscribeCoverBadges(listener) {
         last = next;
         listener();
     };
-    listeners$m.add(check);
-    return () => { listeners$m.delete(check); };
+    listeners$l.add(check);
+    return () => { listeners$l.delete(check); };
 }
 /** Games with a Panel upscaler or engine profile, for a report to describe. */
 function reportedAppids() {
@@ -26417,8 +26518,8 @@ function useInstalls() {
         const update = () => setValue(installs);
         // A publish between the first render and this effect would otherwise be lost until the next one.
         update();
-        listeners$m.add(update);
-        return () => { listeners$m.delete(update); };
+        listeners$l.add(update);
+        return () => { listeners$l.delete(update); };
     }, []);
     return value;
 }
@@ -26959,8 +27060,8 @@ const InGameBadge = () => {
             setGhostShot(ghost);
         };
         update();
-        listeners$m.add(update);
-        return () => { listeners$m.delete(update); };
+        listeners$l.add(update);
+        return () => { listeners$l.delete(update); };
     }, []);
     SP_REACT.useEffect(() => {
         let node = null;
@@ -27823,6 +27924,100 @@ function pickableBlocksForSection(sectionId, desktopMode, presentIds) {
     return customizationBlocks(sectionId, desktopMode, presentIds);
 }
 
+const gamepadNavigation$3 = createThemeNavigationAccess({ allowInactiveContext: true });
+const visible = (element) => element.isConnected && element.getClientRects().length > 0;
+const focusFirst = (candidates) => candidates.some((element) => visible(element) && gamepadNavigation$3.focus(element));
+const WATCH_RETRY_MS = 50;
+const WATCH_WINDOW_MS = 2000;
+// Marks the control that should take focus when it replaces a removed one, such as
+// Cancel in a destructive confirmation.
+const PREFERRED_FOCUS = "data-preferred-focus";
+function focusState(scope) {
+    const focused = scope.querySelectorAll(".gpfocus");
+    if (!focused.length)
+        return "none";
+    for (const element of focused) {
+        const { width, height } = element.getBoundingClientRect();
+        if (width > 0 && height > 0)
+            return "visible";
+    }
+    return "ghost";
+}
+/** Moves the gamepad focus to a control that is on screen. */
+function focusControl(element) {
+    return !!element && visible(element) && gamepadNavigation$3.focus(element);
+}
+function neighbours(root, block, towardsContent) {
+    const group = block.parentElement?.closest(".Focusable") ?? root;
+    const candidates = Array.from(root.querySelectorAll(".Focusable"))
+        .filter((element) => !block.contains(element) && !element.contains(block));
+    const before = [];
+    const after = [];
+    for (const element of candidates) {
+        if (element.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)
+            before.push(element);
+        else
+            after.push(element);
+    }
+    before.reverse();
+    const ordered = towardsContent ? [...after, ...before] : [...before, ...after];
+    return [...ordered.filter((element) => group.contains(element)), ...ordered.filter((element) => !group.contains(element))];
+}
+// A focused node that unmounts leaves Steam with no focus at all, and Steam keeps
+// focus on the pressed control until its activation ends, so focus cannot be moved
+// beforehand. Call this when the block holding focus is about to go: once it is gone,
+// focus moves to what replaced it, or, if focus was lost, to the nearest control.
+// With towardsContent, the fallback prefers the controls that follow the block.
+function refocusWhenRemoved(block, towardsContent = false) {
+    if (!block?.querySelector(".gpfocus") && !block?.classList.contains("gpfocus"))
+        return;
+    const root = block.closest(".pdc-root");
+    const view = block.ownerDocument.defaultView;
+    if (!root || !view)
+        return;
+    const places = [];
+    for (let parent = block.parentElement; parent && root.contains(parent); parent = parent.parentElement)
+        places.push(parent);
+    const known = new Set(root.querySelectorAll(".Focusable"));
+    const fallbacks = neighbours(root, block, towardsContent);
+    const deadline = Date.now() + WATCH_WINDOW_MS;
+    const watch = () => {
+        if (block.isConnected) {
+            if (Date.now() < deadline)
+                view.setTimeout(watch, WATCH_RETRY_MS);
+            return;
+        }
+        if (!root.isConnected)
+            return;
+        if (towardsContent && (root.ownerDocument.visibilityState === "hidden" || focusState(root.ownerDocument) === "visible"))
+            return;
+        const fresh = (scope) => scope
+            ? Array.from(scope.querySelectorAll(".Focusable")).filter((element) => !known.has(element) && visible(element))
+            : [];
+        const preferred = fresh(root).filter((element) => element.hasAttribute(PREFERRED_FOCUS));
+        if (preferred.some((element) => element.classList.contains("gpfocus")))
+            return;
+        if (preferred.length && focusFirst(preferred))
+            return;
+        const place = places.find((element) => element.isConnected);
+        const replacements = fresh(place);
+        if (replacements.length) {
+            if (!place?.querySelector(".gpfocus"))
+                focusFirst(replacements);
+            return;
+        }
+        if (towardsContent || !root.querySelector(".gpfocus"))
+            focusFirst(fallbacks);
+    };
+    view.setTimeout(watch, WATCH_RETRY_MS);
+}
+function useRefocusWhenRemoved(ref, towardsContent = false) {
+    SP_REACT.useLayoutEffect(() => {
+        const element = ref.current;
+        return () => refocusWhenRemoved(element, towardsContent);
+    }, [ref, towardsContent]);
+}
+
 function resolveShellState(storedMode, activeId, visibleIds, showHome) {
     const validActive = activeId !== null && visibleIds.includes(activeId);
     const resolvedActive = validActive ? activeId : visibleIds[0] ?? null;
@@ -27841,7 +28036,7 @@ function resolveShellState(storedMode, activeId, visibleIds, showHome) {
 }
 
 const KEY$a = "pdc:shellMode";
-const listeners$l = new Set();
+const listeners$k = new Set();
 let cache$7;
 function parse$1(value) {
     return value === "home" || value === "detail" || value === "tabs" ? value : null;
@@ -27856,14 +28051,14 @@ function setShellMode(mode) {
         return;
     cache$7 = mode;
     writeString(KEY$a, mode);
-    listeners$l.forEach((listener) => listener());
+    listeners$k.forEach((listener) => listener());
 }
-function subscribe$6(listener) {
-    listeners$l.add(listener);
-    return () => listeners$l.delete(listener);
+function subscribe$5(listener) {
+    listeners$k.add(listener);
+    return () => listeners$k.delete(listener);
 }
 function useShellMode() {
-    return SP_REACT.useSyncExternalStore(subscribe$6, getShellMode, getShellMode);
+    return SP_REACT.useSyncExternalStore(subscribe$5, getShellMode, getShellMode);
 }
 
 const KEY$9 = /^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Backspace|Enter|Tab|Insert|Delete|Home|End|PageUp|PageDown|Pause|Arrow(?:Up|Down|Left|Right)|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|Numpad\d)$/;
@@ -28063,151 +28258,27 @@ function useShoulderNav(ids, activeId, onSelect) {
     }, []);
 }
 
-const claims$1 = new Set();
-const listeners$k = new Set();
-const getSnapshot$1 = () => claims$1.size > 0;
-const notify$3 = () => listeners$k.forEach((listener) => listener());
-function subscribe$5(listener) {
-    listeners$k.add(listener);
-    return () => { listeners$k.delete(listener); };
-}
-function useFloatingTrayClaim(active) {
-    SP_REACT.useLayoutEffect(() => {
-        const claim = Symbol();
-        claims$1.add(claim);
-        notify$3();
-        return () => {
-            claims$1.delete(claim);
-            notify$3();
-        };
-    }, [active]);
-}
-function useFloatingTrayClaimed() {
-    return SP_REACT.useSyncExternalStore(subscribe$5, getSnapshot$1, getSnapshot$1);
-}
-
-const STICKY_TRAY_INSET = 16;
-// A fixed tray inside the transformed QAM blanks the panel, so trays stick to the end of the scroll content.
-const stickyTrayStyle = {
-    position: "sticky",
-    bottom: STICKY_TRAY_INSET,
-    zIndex: 1,
-    marginTop: STICKY_TRAY_INSET,
-    boxSizing: "border-box",
-};
-function scrollContainer(node) {
-    const view = node.ownerDocument.defaultView;
-    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-        const overflow = view?.getComputedStyle(parent).overflowY;
-        if (overflow === "auto" || overflow === "scroll")
-            return parent;
-    }
-    return null;
-}
-// Steam scrolls gamepad focus into view without knowing the tray covers the bottom edge.
-function useStickyTray(trayRef) {
-    SP_REACT.useLayoutEffect(() => {
-        const tray = trayRef.current;
-        const container = tray && scrollContainer(tray);
-        if (!tray || !container)
+const QamAction = ({ onPress, disabled = false, noFocusRing, preferredFocus, pressed, checked, expanded, label, part, style, children, }) => {
+    const locked = SP_REACT.useRef(false);
+    const isCheckbox = checked !== undefined;
+    const press = () => {
+        if (disabled || locked.current)
             return;
-        const previous = container.style.scrollPaddingBottom;
-        const reserve = () => {
-            container.style.scrollPaddingBottom = `${tray.getBoundingClientRect().height + STICKY_TRAY_INSET * 2}px`;
-        };
-        const view = tray.ownerDocument.defaultView;
-        // Steam only scrolls when focus moves, so a tray appearing under the focused control would hide it.
-        const revealFocus = () => {
-            const focused = container.querySelector(".gpfocus");
-            if (!focused || tray.contains(focused) || tray.getClientRects().length === 0)
-                return;
-            const covered = focused.getBoundingClientRect().bottom - tray.getBoundingClientRect().top + STICKY_TRAY_INSET;
-            if (covered > STICKY_TRAY_INSET)
-                container.scrollTop += covered;
-        };
-        const resize = view && typeof view.ResizeObserver === "function" ? new view.ResizeObserver(reserve) : null;
-        resize?.observe(tray);
-        reserve();
-        revealFocus();
-        return () => {
-            resize?.disconnect();
-            container.style.scrollPaddingBottom = previous;
-        };
-    }, [trayRef]);
-}
-
-const gamepadNavigation$3 = createThemeNavigationAccess({ allowInactiveContext: true });
-const visible = (element) => element.isConnected && element.getClientRects().length > 0;
-const focusFirst = (candidates) => candidates.some((element) => visible(element) && gamepadNavigation$3.focus(element));
-const WATCH_RETRY_MS = 50;
-const WATCH_WINDOW_MS = 2000;
-// Marks the control that should take focus when it replaces a removed one, such as
-// Cancel in a destructive confirmation.
-const PREFERRED_FOCUS = "data-preferred-focus";
-/** Moves the gamepad focus to a control that is on screen. */
-function focusControl(element) {
-    return !!element && visible(element) && gamepadNavigation$3.focus(element);
-}
-function neighbours(root, block) {
-    const group = block.parentElement?.closest(".Focusable") ?? root;
-    const candidates = Array.from(root.querySelectorAll(".Focusable"))
-        .filter((element) => !block.contains(element) && !element.contains(block));
-    const before = candidates.filter((element) => Boolean(element.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)).reverse();
-    const after = candidates.filter((element) => !before.includes(element));
-    const inGroup = (element) => group.contains(element);
-    return [...before.filter(inGroup), ...after.filter(inGroup), ...before, ...after];
-}
-// A focused node that unmounts leaves Steam with no focus at all, and Steam keeps
-// focus on the pressed control until its activation ends, so focus cannot be moved
-// beforehand. Call this when the block holding focus is about to go: once it is gone,
-// focus moves to what replaced it, or, if focus was lost, to the nearest control.
-function refocusWhenRemoved(block) {
-    if (!block?.querySelector(".gpfocus") && !block?.classList.contains("gpfocus"))
-        return;
-    const root = block.closest(".pdc-root");
-    const view = block.ownerDocument.defaultView;
-    if (!root || !view)
-        return;
-    const places = [];
-    for (let parent = block.parentElement; parent && root.contains(parent); parent = parent.parentElement)
-        places.push(parent);
-    const known = new Set(root.querySelectorAll(".Focusable"));
-    const fallbacks = neighbours(root, block);
-    const deadline = Date.now() + WATCH_WINDOW_MS;
-    const watch = () => {
-        if (block.isConnected) {
-            if (Date.now() < deadline)
-                view.setTimeout(watch, WATCH_RETRY_MS);
-            return;
+        locked.current = true;
+        try {
+            const result = onPress();
+            void Promise.resolve(result).then(() => queueMicrotask(() => { locked.current = false; }), () => queueMicrotask(() => { locked.current = false; }));
         }
-        if (!root.isConnected)
-            return;
-        const fresh = (scope) => scope
-            ? Array.from(scope.querySelectorAll(".Focusable")).filter((element) => !known.has(element) && visible(element))
-            : [];
-        const preferred = fresh(root).filter((element) => element.hasAttribute(PREFERRED_FOCUS));
-        if (preferred.some((element) => element.classList.contains("gpfocus")))
-            return;
-        if (preferred.length && focusFirst(preferred))
-            return;
-        const place = places.find((element) => element.isConnected);
-        const replacements = fresh(place);
-        if (replacements.length) {
-            if (!place?.querySelector(".gpfocus"))
-                focusFirst(replacements);
-            return;
+        catch (error) {
+            locked.current = false;
+            throw error;
         }
-        if (!root.querySelector(".gpfocus"))
-            focusFirst(fallbacks);
     };
-    view.setTimeout(watch, WATCH_RETRY_MS);
-}
-function useRefocusWhenRemoved(ref) {
-    SP_REACT.useLayoutEffect(() => {
-        const element = ref.current;
-        return () => refocusWhenRemoved(element);
-    }, [ref]);
-}
+    if (disabled) {
+        return (SP_JSX.jsx("span", { "aria-hidden": "true", style: style, children: children }));
+    }
+    return (SP_JSX.jsx(DFL.Focusable, { noFocusRing: noFocusRing, ...(preferredFocus ? { preferredFocus: true } : {}), "aria-label": label, "data-pdc-part": part, "aria-pressed": isCheckbox ? undefined : pressed, "aria-checked": checked, "aria-expanded": expanded, role: isCheckbox ? "checkbox" : "button", onActivate: press, onClick: press, style: style, children: children }));
+};
 
 const STRINGS = {
     es: {
@@ -28565,70 +28636,57 @@ function UpdateModal({ lang, latest, notes, closeModal, }) {
                             }, children: restarting ? t.restarting : t.restart })] })) : (SP_JSX.jsx(DFL.DialogButton, { ref: actionRef, disabled: installing, onClick: () => void install().then(setResult), children: installing ? t.installing : t.install })), result && !result.ok && (SP_JSX.jsx("div", { style: { fontSize: "var(--pdc-modal-caption, 12px)", color: "#ff6b6b" }, children: t.failed }))] }) }));
 }
 
-let dismissedVersion = null;
+const UPDATE_DISMISSED_KEY = "pdc:updateDismissedVersion";
 const listeners$i = new Set();
-const getDismissedVersion = () => dismissedVersion;
+const getDismissedVersion = () => readString(UPDATE_DISMISSED_KEY);
 function subscribe$3(listener) {
     listeners$i.add(listener);
-    return () => { listeners$i.delete(listener); };
+    const unhealed = onPrefsHealed(listener);
+    return () => {
+        listeners$i.delete(listener);
+        unhealed();
+    };
 }
 function dismiss(version) {
-    dismissedVersion = version;
+    writeString(UPDATE_DISMISSED_KEY, version);
     listeners$i.forEach((listener) => listener());
 }
-const VisibleUpdateTray = ({ lang, info }) => {
+const buttonStyle = {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    boxSizing: "border-box",
+    minHeight: 38,
+    padding: "8px 12px",
+    get borderRadius() { return theme.shape.control; },
+    fontSize: theme.font.caption,
+    fontWeight: 700,
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+};
+const VisibleUpdateNotice = ({ lang, info }) => {
     const t = getUpdaterStrings(lang).floating;
     const cardRef = SP_REACT.useRef(null);
-    const locked = SP_REACT.useRef(false);
-    useStickyTray(cardRef);
-    const run = async (action) => {
-        if (locked.current)
-            return;
-        locked.current = true;
-        try {
-            await action();
-        }
-        finally {
-            locked.current = false;
-        }
-    };
+    useRefocusWhenRemoved(cardRef, true);
     const update = () => { showModal(SP_JSX.jsx(UpdateModal, { lang: lang, latest: info.latest, notes: info.notes })); };
-    const later = () => {
-        refocusWhenRemoved(cardRef.current);
-        dismiss(info.latest);
-    };
-    const actionStyle = {
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 6,
-        minHeight: 38,
-        padding: "8px",
-        borderRadius: theme.shape.control,
-        fontSize: theme.font.caption,
-        fontWeight: 700,
-        whiteSpace: "nowrap",
-        cursor: "pointer",
-    };
-    return (SP_JSX.jsxs("div", { ref: cardRef, "data-update-tray": "card", role: "status", "aria-live": "polite", style: {
-            ...stickyTrayStyle,
+    return (SP_JSX.jsxs("div", { ref: cardRef, "data-update-notice": "card", role: "status", "aria-live": "polite", style: {
+            ...theme.card,
             padding: theme.space.md,
-            borderRadius: theme.shape.container,
-            background: theme.color.surfaceRaised,
-            boxShadow: `0 10px 32px rgba(0,0,0,0.42), inset 0 0 0 1px ${theme.color.accent}`,
-        }, children: [SP_JSX.jsx("div", { style: { fontSize: theme.font.body, fontWeight: 700, color: theme.color.textPrimary }, children: t.title }), SP_JSX.jsx("div", { style: { marginTop: 2, fontSize: theme.font.caption, color: theme.color.textMuted }, children: `v${info.current} → v${info.latest}` }), SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: theme.space.sm, marginTop: theme.space.sm }, children: [SP_JSX.jsxs(DFL.Focusable, { role: "button", "aria-label": t.update, style: { ...actionStyle, flex: 1, minWidth: 0, background: theme.color.accent, color: theme.color.onAccent }, onActivate: () => run(update), onClick: () => run(update), children: [SP_JSX.jsx(LuDownload, { size: 16 }), t.update] }), SP_JSX.jsx(DFL.Focusable, { role: "button", "aria-label": t.later, style: {
-                            ...actionStyle,
-                            background: "rgba(255,255,255,0.08)",
+            boxShadow: `inset 0 0 0 1px ${theme.color.accent}`,
+        }, children: [SP_JSX.jsx("div", { style: { fontSize: theme.font.body, fontWeight: 700, color: theme.color.textPrimary }, children: t.title }), SP_JSX.jsx("div", { style: { marginTop: 2, fontSize: theme.font.caption, color: theme.color.textMuted }, children: `v${info.current} → v${info.latest}` }), SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: theme.space.sm, marginTop: theme.space.sm }, children: [SP_JSX.jsxs(QamAction, { label: t.update, part: "update-notice-install", onPress: update, style: { ...buttonStyle, flex: 1, minWidth: 0, background: theme.color.accent, color: theme.color.onAccent }, children: [SP_JSX.jsx(LuDownload, { size: 16 }), t.update] }), SP_JSX.jsx(QamAction, { label: t.later, part: "update-notice-later", onPress: () => dismiss(info.latest), style: {
+                            ...buttonStyle,
+                            flex: "0 0 auto",
+                            background: theme.color.surface,
                             color: theme.color.textPrimary,
                             boxShadow: `inset 0 0 0 1px ${theme.color.hairline}`,
-                        }, onActivate: () => run(later), onClick: () => run(later), children: t.later })] })] }));
+                        }, children: t.later })] })] }));
 };
-const UpdateFloatingTray = ({ lang, info, status }) => {
+const UpdateNotice = ({ lang, info, status }) => {
     const dismissed = SP_REACT.useSyncExternalStore(subscribe$3, getDismissedVersion, getDismissedVersion);
-    const claimed = useFloatingTrayClaimed();
-    if (info?.has_update !== true || info.latest === dismissed || claimed || status === "installing" || status === "done")
+    if (info?.has_update !== true || info.latest === dismissed || status === "installing" || status === "done")
         return null;
-    return SP_JSX.jsx(VisibleUpdateTray, { lang: lang, info: info });
+    return SP_JSX.jsx(VisibleUpdateNotice, { lang: lang, info: info });
 };
 
 function AlertDot({ show }) {
@@ -29197,28 +29255,6 @@ function useSectionBack(override) {
     return Boolean(ctx?.shown);
 }
 
-const QamAction = ({ onPress, disabled = false, noFocusRing, preferredFocus, pressed, checked, expanded, label, part, style, children, }) => {
-    const locked = SP_REACT.useRef(false);
-    const isCheckbox = checked !== undefined;
-    const press = () => {
-        if (disabled || locked.current)
-            return;
-        locked.current = true;
-        try {
-            const result = onPress();
-            void Promise.resolve(result).then(() => queueMicrotask(() => { locked.current = false; }), () => queueMicrotask(() => { locked.current = false; }));
-        }
-        catch (error) {
-            locked.current = false;
-            throw error;
-        }
-    };
-    if (disabled) {
-        return (SP_JSX.jsx("span", { "aria-hidden": "true", style: style, children: children }));
-    }
-    return (SP_JSX.jsx(DFL.Focusable, { noFocusRing: noFocusRing, ...(preferredFocus ? { preferredFocus: true } : {}), "aria-label": label, "data-pdc-part": part, "aria-pressed": isCheckbox ? undefined : pressed, "aria-checked": checked, "aria-expanded": expanded, role: isCheckbox ? "checkbox" : "button", onActivate: press, onClick: press, style: style, children: children }));
-};
-
 function ShoulderKey({ children }) {
     const caption = themeSizeOverride("fontCaption");
     return (SP_JSX.jsx("span", { "aria-hidden": "true", style: {
@@ -29335,7 +29371,7 @@ function resetNearestVerticalScroller(element) {
     }
 }
 const gamepadNavigation$1 = createThemeNavigationAccess();
-const ENTRY_FOCUS_FALLBACK_MS = 400;
+const ENTRY_FOCUS_FALLBACK_MS = [60, 160, 400];
 function focusShellDestination(surface, mode, activeId) {
     const controls = 'button,input,select,textarea,[role="button"],[tabindex="0"]';
     const eligible = (element) => element.getClientRects().length > 0
@@ -29390,8 +29426,6 @@ function ControlCenterShell({ device, gameName, learning, sections, activeId, sh
         const mounting = !shellMounted.current;
         shellMounted.current = true;
         const request = pendingFocus.current?.mode === resolved.mode ? pendingFocus.current : null;
-        if (!sectionViewKey && !request)
-            return;
         pendingFocus.current = null;
         const surface = shellSurface.current;
         const doc = surface?.ownerDocument;
@@ -29420,17 +29454,40 @@ function ControlCenterShell({ device, gameName, learning, sections, activeId, sh
         });
         // Steam assigns entry focus itself; opening straight into a remembered section can
         // leave it with none, and then the section takes it.
-        const fallback = request ? undefined : view.setTimeout(() => {
+        const recoverEntry = (allowMissing) => {
             if (cancelled || !surface.isConnected || doc.visibilityState === "hidden")
                 return;
-            if (!doc.querySelector(".gpfocus"))
+            const state = focusState(doc);
+            if (state === "ghost" || (allowMissing && sectionViewKey && state === "none")) {
                 focusShellDestination(surface, resolved.mode, dashboardOrigin);
-        }, ENTRY_FOCUS_FALLBACK_MS);
+            }
+        };
+        // Entering from the sidebar can focus Decky's hidden back button long after mount.
+        const deckyPanel = surface.closest(".pdc-root")?.parentElement?.closest(".Focusable");
+        const back = deckyPanel?.querySelector(":scope > .Focusable > button.DialogButton");
+        let sidebarFallback;
+        const observer = back && new view.MutationObserver(() => {
+            view.clearTimeout(sidebarFallback);
+            // Give a closing modal the same chance to restore its opener as on initial entry.
+            if (back.classList.contains("gpfocus")) {
+                sidebarFallback = view.setTimeout(() => recoverEntry(false), ENTRY_FOCUS_FALLBACK_MS[0]);
+            }
+        });
+        if (back && observer)
+            observer.observe(back, { attributes: true, attributeFilter: ["class"] });
+        // Early checks leave a missing focus to Steam, which may still assign it.
+        const fallbacks = [];
+        if (!request) {
+            ENTRY_FOCUS_FALLBACK_MS.forEach((delay, index) => {
+                fallbacks.push(view.setTimeout(() => recoverEntry(index === ENTRY_FOCUS_FALLBACK_MS.length - 1), delay));
+            });
+        }
         return () => {
             cancelled = true;
+            observer?.disconnect();
+            view.clearTimeout(sidebarFallback);
             view.cancelAnimationFrame(frame);
-            if (fallback !== undefined)
-                view.clearTimeout(fallback);
+            fallbacks.forEach((timer) => view.clearTimeout(timer));
         };
     }, [sectionViewKey, resolved.mode, resolved.activeId]);
     useShoulderNav(resolved.mode === "home" ? [] : ids, resolved.activeId ?? "", onSelectSection);
@@ -29473,7 +29530,7 @@ function ControlCenterShell({ device, gameName, learning, sections, activeId, sh
                                     flexDirection: "column",
                                     gap: theme.space.section,
                                     marginBottom: theme.space.card,
-                                }, children: [showDeviceHeader && resolved.mode === "home" ? SP_JSX.jsx(DeviceHeader, { device: device }) : null, resolved.mode === "tabs" ? (SP_JSX.jsx(TabsModeHeader, { items: tabsModeItems, activeId: resolved.activeId ?? activeId, showBack: showHome, onBack: goHome, onSelect: onSelectSection, trailing: showDeviceHeader ? SP_JSX.jsx(DeviceHeader, { device: device, presentation: showHome ? "compact" : "full", fullWidth: !showHome }) : undefined })) : null, resolved.mode === "detail" ? (SP_JSX.jsx(ShellHeader, { onBack: backOverride?.onBack ?? leaveDetail, backLabel: backOverride?.label ?? (showHome ? undefined : t("customize.home.tabs")), trailing: showDeviceHeader ? SP_JSX.jsx(DeviceHeader, { device: device, presentation: "compact" }) : undefined })) : null, SP_JSX.jsx(LearningBanner, { gameName: gameName, status: learning, onOpenSettings: openSettings, scope: learningScope }), resolved.mode === "home" ? (SP_JSX.jsx("div", { "data-testid": "dashboard", children: SP_JSX.jsx(Dashboard, { sections: sections, activeId: dashboardOrigin, settingsBadge: SP_JSX.jsx(AlertDot, { show: hasUpdate }), onOpenSection: openDetail }) })) : null] }) }), resolved.mode !== "home" && active && Active ? (SP_JSX.jsx(DFL.ErrorBoundary, { children: SP_JSX.jsx(ReportingBoundary, { where: `section:${active.id}`, children: SP_JSX.jsx(DFL.Focusable, { "data-testid": "section-body", navEntryPreferPosition: DFL.NavEntryPositionPreferences.FIRST, style: { paddingBottom: theme.space.lg }, children: SP_JSX.jsx(Active, {}) }) }) }, active.id)) : null, SP_JSX.jsx(UpdateFloatingTray, { lang: lang, info: updateInfo, status: updateStatus })] }) }) }) }));
+                                }, children: [showDeviceHeader && resolved.mode === "home" ? SP_JSX.jsx(DeviceHeader, { device: device }) : null, resolved.mode === "tabs" ? (SP_JSX.jsx(TabsModeHeader, { items: tabsModeItems, activeId: resolved.activeId ?? activeId, showBack: showHome, onBack: goHome, onSelect: onSelectSection, trailing: showDeviceHeader ? SP_JSX.jsx(DeviceHeader, { device: device, presentation: showHome ? "compact" : "full", fullWidth: !showHome }) : undefined })) : null, resolved.mode === "detail" ? (SP_JSX.jsx(ShellHeader, { onBack: backOverride?.onBack ?? leaveDetail, backLabel: backOverride?.label ?? (showHome ? undefined : t("customize.home.tabs")), trailing: showDeviceHeader ? SP_JSX.jsx(DeviceHeader, { device: device, presentation: "compact" }) : undefined })) : null, SP_JSX.jsx(LearningBanner, { gameName: gameName, status: learning, onOpenSettings: openSettings, scope: learningScope }), resolved.mode !== "home" ? SP_JSX.jsx(UpdateNotice, { lang: lang, info: updateInfo, status: updateStatus }) : null, resolved.mode === "home" ? (SP_JSX.jsx("div", { "data-testid": "dashboard", children: SP_JSX.jsx(Dashboard, { sections: sections, activeId: dashboardOrigin, settingsBadge: SP_JSX.jsx(AlertDot, { show: hasUpdate }), onOpenSection: openDetail }) })) : null, resolved.mode === "home" ? SP_JSX.jsx(UpdateNotice, { lang: lang, info: updateInfo, status: updateStatus }) : null] }) }), resolved.mode !== "home" && active && Active ? (SP_JSX.jsx(DFL.ErrorBoundary, { children: SP_JSX.jsx(ReportingBoundary, { where: `section:${active.id}`, children: SP_JSX.jsx(DFL.Focusable, { "data-testid": "section-body", navEntryPreferPosition: DFL.NavEntryPositionPreferences.FIRST, style: { paddingBottom: theme.space.lg }, children: SP_JSX.jsx(Active, {}) }) }) }, active.id)) : null] }) }) }) }));
 }
 
 /**
@@ -32090,6 +32147,56 @@ function openTdpConflictModal(onTakeAll) {
     showModal(SP_JSX.jsx(TdpConflictModal, { onTakeAll: onTakeAll }), window);
 }
 
+const STICKY_TRAY_INSET = 16;
+// A fixed tray inside the transformed QAM blanks the panel, so trays stick to the end of the scroll content.
+const stickyTrayStyle = {
+    position: "sticky",
+    bottom: STICKY_TRAY_INSET,
+    zIndex: 1,
+    marginTop: STICKY_TRAY_INSET,
+    boxSizing: "border-box",
+};
+function scrollContainer(node) {
+    const view = node.ownerDocument.defaultView;
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        const overflow = view?.getComputedStyle(parent).overflowY;
+        if (overflow === "auto" || overflow === "scroll")
+            return parent;
+    }
+    return null;
+}
+// Steam scrolls gamepad focus into view without knowing the tray covers the bottom edge.
+function useStickyTray(trayRef) {
+    SP_REACT.useLayoutEffect(() => {
+        const tray = trayRef.current;
+        const container = tray && scrollContainer(tray);
+        if (!tray || !container)
+            return;
+        const previous = container.style.scrollPaddingBottom;
+        const reserve = () => {
+            container.style.scrollPaddingBottom = `${tray.getBoundingClientRect().height + STICKY_TRAY_INSET * 2}px`;
+        };
+        const view = tray.ownerDocument.defaultView;
+        // Steam only scrolls when focus moves, so a tray appearing under the focused control would hide it.
+        const revealFocus = () => {
+            const focused = container.querySelector(".gpfocus");
+            if (!focused || tray.contains(focused) || tray.getClientRects().length === 0)
+                return;
+            const covered = focused.getBoundingClientRect().bottom - tray.getBoundingClientRect().top + STICKY_TRAY_INSET;
+            if (covered > STICKY_TRAY_INSET)
+                container.scrollTop += covered;
+        };
+        const resize = view && typeof view.ResizeObserver === "function" ? new view.ResizeObserver(reserve) : null;
+        resize?.observe(tray);
+        reserve();
+        revealFocus();
+        return () => {
+            resize?.disconnect();
+            container.style.scrollPaddingBottom = previous;
+        };
+    }, [trayRef]);
+}
+
 const GLYPH_X = "#3d7fff";
 const GLYPH_Y = "#f5c400";
 const ButtonGlyph = ({ letter, color }) => (SP_JSX.jsx("span", { "aria-hidden": true, style: {
@@ -32103,7 +32210,6 @@ const ColorPreviewConfirm = ({ seconds, saving, onSave, onDiscard }) => {
     const { t } = useI18n();
     const trayRef = SP_REACT.useRef(null);
     const locked = SP_REACT.useRef(false);
-    useFloatingTrayClaim(true);
     useStickyTray(trayRef);
     const actionStyle = {
         flex: "1 1 auto",
@@ -41173,7 +41279,6 @@ function formatBytes(bytes, locale) {
 
 const CleanerActionTray = ({ children }) => {
     const trayRef = SP_REACT.useRef(null);
-    useFloatingTrayClaim(true);
     useStickyTray(trayRef);
     return (SP_JSX.jsx("div", { ref: trayRef, "data-cleaner-action": "tray", style: {
             ...stickyTrayStyle,
@@ -43595,6 +43700,16 @@ function onPendingInstalls(listener) {
     return () => { listeners$9.delete(listener); };
 }
 
+// Steam remounts GameView before the selected file finishes installing.
+const pendingGamePicks = new Map();
+const archives = ["zip", "7z", "rar"];
+async function pickUserFile(folder, allowDll = false) {
+    holdPage();
+    const extensions = allowDll ? [...archives, "dll"] : archives;
+    const picked = await openFilePicker(0, folder ?? "/home", true, true, undefined, extensions).catch(() => null);
+    return picked?.realpath;
+}
+
 const JobProgress = ({ job }) => {
     const { t } = useI18n();
     const downloading = job.phase === "download";
@@ -44591,6 +44706,11 @@ var catalog = {
 	menuName: "NVIDIA DLSS",
 	dependency: "hzd-dlss-unlocker",
 	profiles: {
+		legion_go_s: {
+			gpu: "rdna3",
+			build: "fsr-4.1.2-beta",
+			model: "lite"
+		},
 		steam_deck_lcd: {
 			gpu: "rdna2",
 			build: "fsr-4.1.2-beta",
@@ -44806,6 +44926,11 @@ var catalog = {
 	input: "fsr31",
 	menuName: "AMD FSR 3",
 	profiles: {
+		rog_ally: {
+			gpu: "rdna3",
+			build: "fsr-4.1.2-beta",
+			model: "lite"
+		},
 		steam_deck_lcd: {
 			gpu: "rdna2",
 			build: "fsr-4.1.2-beta",
@@ -45037,6 +45162,8 @@ const POLL_MS$b = 3000;
 const LIMIT_MS = 15 * 60 * 1000;
 /** Mods have no fixed content to check: a new archive counts once its size holds still between two looks. */
 const MOD_WATCH = "mod";
+// Steam may rename a completed duplicate back over the original path.
+const fileKey = ({ path, modified }) => `${path}\0${modified ?? ""}`;
 let watch$1 = null;
 let pressed = 0;
 const reinstall$1 = new Set();
@@ -45100,12 +45227,13 @@ async function tick() {
             return;
         // A half-written user file doesn't open as an archive yet; a mod waits until its size stops changing.
         const fresh = candidates.find((candidate) => {
-            if (current.known.has(candidate.path))
+            const key = fileKey(candidate);
+            if (current.known.has(key))
                 return false;
             if (candidate.size === undefined)
                 return true;
-            const before = current.sizes.get(candidate.path);
-            current.sizes.set(candidate.path, candidate.size);
+            const before = current.sizes.get(key);
+            current.sizes.set(key, candidate.size);
             return before === candidate.size && candidate.size > 0;
         });
         if (!fresh)
@@ -45126,7 +45254,7 @@ async function tick() {
         }
         if (watch$1 === current)
             stop();
-        if (detail.install)
+        if (detail.install && current.dependency !== "eclipse")
             reinstall$1.add(current.appid);
         emit({ type: "adopted", appid: current.appid, dependency: current.dependency, detail });
     }
@@ -45141,12 +45269,14 @@ async function tick() {
 async function startWatch(appid, dependency, url, list, adopt) {
     cancelUserFileWatch();
     const press = ++pressed;
-    let known = new Set();
+    let known;
     try {
-        known = new Set((await list()).map((candidate) => candidate.path));
+        known = new Set((await list()).map(fileKey));
     }
-    catch {
-        /* every download then counts as new */
+    catch (error) {
+        if (press === pressed)
+            emit({ type: "failed", appid, dependency, code: upscalerErrorCode(error) });
+        return;
     }
     // A later press owns the watch.
     if (press !== pressed)
@@ -45164,8 +45294,14 @@ function downloadUserFile(appid, file) {
 function downloadMod(appid, url) {
     return startWatch(appid, MOD_WATCH, url, async () => (await getUpscalerModCandidates(appid)).candidates, (path) => addUpscalerMod(appid, path));
 }
+function downloadEclipse(appid, url) {
+    const filename = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+    const nexus = /^\d+$/.test(filename) ? new RegExp(`[- ]${filename}[- ]`) : null;
+    return startWatch(appid, "eclipse", url, async () => (await getUpscalerModCandidates(appid)).candidates.filter(candidate => nexus
+        ? nexus.test(candidate.filename)
+        : candidate.filename.replace(/ \(\d+\)(?=\.(7z|zip|rar)$)/i, "") === filename), (path) => setEclipseMod(appid, path));
+}
 
-const EXTENSIONS$1 = ["zip", "7z", "rar"];
 const PROGRESS_MS = 2000;
 // The picker and Steam's browser close the QAM and unmount this card: the last error and a password-protected archive
 // have to outlive it, so the download watch's outcome is recorded here even with no card on screen.
@@ -45278,11 +45414,10 @@ const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetai
         // A download still being watched would replace the archive picked here once it lands.
         if (watchingFor(appid, MOD_WATCH))
             cancelUserFileWatch();
-        holdPage();
-        const picked = await openFilePicker(0, folder ?? "/home", true, true, undefined, EXTENSIONS$1).catch(() => null);
-        if (picked?.realpath) {
+        const path = await pickUserFile(folder, true);
+        if (path) {
             setLocked(null);
-            await adopt(picked.realpath);
+            await adopt(path);
         }
     };
     const off = disabled || busy;
@@ -45304,7 +45439,6 @@ const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetai
 };
 const modDownload = (detail) => detail.mod_download ?? (detail.recipe_info?.page ? WIKI_PAGE + encodeURI(detail.recipe_info.page) : null);
 
-const EXTENSIONS = ["zip", "7z", "rar", "dll"];
 const shortPage = (url) => url.replace(/^https:\/\/(www\.)?/, "");
 const failureKey = (code) => code === "user_file_wrong" || code === "watch_expired" ? `up.error.${code}` : "up.error.user_file_unreadable";
 /** Files only the user can download, right under the upscaler: what is missing, which version is in, and where the
@@ -45359,11 +45493,9 @@ const UserFileCard = ({ appid, file, disabled, onDetail }) => {
     };
     const adopt = (path) => run(() => addUpscalerUserFile(appid, file.id, path));
     const pick = async () => {
-        // The picker opens in Steam's main window and closes the QAM: the game page comes back with the panel.
-        holdPage();
-        const picked = await openFilePicker(0, folder ?? "/home", true, true, undefined, EXTENSIONS).catch(() => null);
-        if (picked?.realpath)
-            await adopt(picked.realpath);
+        const path = await pickUserFile(folder, true);
+        if (path)
+            await adopt(path);
     };
     const nameKey = `up.userFile.name.${file.id}`;
     const skyrim = appid === SKYRIM_STEAM_APP_ID;
@@ -45382,6 +45514,61 @@ const UserFileCard = ({ appid, file, disabled, onDetail }) => {
                         ? SP_JSX.jsx(ListRow, { label: t("up.userFile.waiting"), caption: t("up.userFile.waitingCaption"), spinner: true, detail: t("up.cancel"), onPress: cancelUserFileWatch })
                         : file.state !== "ready" && SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: disabled || busy, onPress: () => void downloadUserFile(appid, file) }), SP_JSX.jsx(ListRow, { label: t(missing ? "up.userFile.choose" : "up.userFile.change"), chevron: true, disabled: disabled || busy, onPress: () => void pick() }), !missing && (SP_JSX.jsx(ListRow, { danger: true, label: t("up.userFile.remove"), disabled: disabled || busy, onPress: () => void run(() => removeUpscalerUserFile(appid, file.id)) }))] }), error && SP_JSX.jsx(Note, { tone: "warn", children: error })] }));
 };
+
+function EclipseMod({ appid, mod, disabled, onDetail }) {
+    const { t } = useI18n();
+    const [expanded, setExpanded] = SP_REACT.useState(false);
+    const [busy, setBusy] = SP_REACT.useState(false);
+    const [waiting, setWaiting] = SP_REACT.useState(() => watchingFor(appid, "eclipse"));
+    const [error, setError] = SP_REACT.useState(() => watchFailure(appid, "eclipse"));
+    SP_REACT.useEffect(() => onUserFileWatch((event) => {
+        if (event.appid !== appid || event.dependency !== "eclipse")
+            return;
+        setWaiting(event.type === "watching");
+        setError(event.type === "failed" ? event.code : null);
+        if (event.type === "adopted") {
+            setExpanded(false);
+            onDetail(event.detail);
+        }
+    }), [appid, onDetail]);
+    const pick = async () => {
+        if (waiting)
+            cancelUserFileWatch();
+        const { folder } = await getUpscalerModCandidates(appid);
+        const path = await pickUserFile(folder);
+        return path ? setEclipseMod(appid, path) : null;
+    };
+    const change = async (enable) => {
+        if (pendingGamePicks.has(appid))
+            return;
+        setBusy(true);
+        setError(null);
+        const selection = enable ? pick() : setEclipseMod(appid, null);
+        if (enable)
+            pendingGamePicks.set(appid, selection);
+        try {
+            const next = await selection;
+            if (!next)
+                return;
+            forgetWatchFailure(appid, "eclipse");
+            onDetail(next);
+            setExpanded(false);
+        }
+        catch (failure) {
+            setError(upscalerErrorCode(failure));
+        }
+        finally {
+            if (enable)
+                pendingGamePicks.delete(appid);
+            setBusy(false);
+        }
+    };
+    const inactive = mod.state === "off";
+    return SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(ListRow, { first: true, label: t(inactive ? "up.eclipse.enable" : "up.eclipse.disable"), on: !inactive, disabled: disabled || busy, busy: busy, caption: mod.state === "changed" ? t("up.eclipse.changed") : inactive && mod.older ? t("up.eclipse.older") : undefined, onPress: () => inactive ? setExpanded(!expanded) : void change(false) }), inactive && (expanded || waiting) && SP_JSX.jsxs(SP_JSX.Fragment, { children: [waiting
+                        ? SP_JSX.jsx(ListRow, { label: t("up.userFile.waiting"), detail: t("up.cancel"), spinner: true, onPress: cancelUserFileWatch })
+                        : SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: disabled || busy, onPress: () => void downloadEclipse(appid, mod.url) }), SP_JSX.jsx(ListRow, { label: t("up.userFile.choose"), chevron: true, disabled: disabled || busy, onPress: () => void change(true) })] }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(error === "game_running" ? "up.engine.gameRunning" : error === "busy" ? "up.error.busy"
+                    : error === "updating" ? "up.error.updating" : error === "watch_expired" ? "up.error.watch_expired" : "up.eclipse.failed") })] });
+}
 
 async function replaceForeignInstallation(adopt, install, start, refresh) {
     await start(async () => {
@@ -45643,7 +45830,6 @@ function startAutoRepair(signal) {
 const INPUT_NAMES = { dlss: "DLSS", fsr31: "FSR 3.1", fsr2: "FSR 2", xess: "XeSS" };
 // Games whose saved changes wait for the next launch; kept across leaving the page until the game closes.
 const savedForNextLaunch = new Set();
-const pendingExePicks = new Map();
 const RETRYABLE = new Set(["download_failed", "hash_mismatch", "size_mismatch", "no_space", "helixsr_failed"]);
 function errorText(t, code) {
     const key = `up.error.${code}`;
@@ -45853,7 +46039,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
         try {
             let picked = null;
             try {
-                picked = await pendingExePicks.get(appid) ?? null;
+                picked = await pendingGamePicks.get(appid) ?? null;
             }
             catch (error) {
                 if (mounted.current)
@@ -46260,7 +46446,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
         }
     };
     const pickExe = async () => {
-        if (pendingExePicks.has(appid))
+        if (pendingGamePicks.has(appid))
             return;
         holdPage();
         const selection = openFilePicker(0, detail?.analysis.target ?? "/home", true, true, undefined, ["exe"])
@@ -46270,7 +46456,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
                 return null;
             return setUpscalersExe(appid, picked.path?.startsWith("/") ? picked.path : picked.realpath);
         });
-        pendingExePicks.set(appid, selection);
+        pendingGamePicks.set(appid, selection);
         try {
             const next = await selection;
             if (next && mounted.current) {
@@ -46284,7 +46470,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
                 setMessage(errorText(t, upscalerErrorCode(error)));
         }
         finally {
-            pendingExePicks.delete(appid);
+            pendingGamePicks.delete(appid);
         }
     };
     const clearExe = async () => {
@@ -46392,7 +46578,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
                                 ? t("up.status.dll_not_run") : status === "loaded" && avoidedFile
                                 ? t("up.userFile.avoid", { version: avoidedFile.installed_version ?? "", recommended: avoidedFile.version })
                                 : status === "loaded" && missingMod
-                                    ? t("up.status.loadedNeedsMod") : t(`up.status.${status}`), tone: status === "broken" ? "danger" : status === "loaded" || fallback ? "warn" : undefined })) : detail.analysis.foreign ? (SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(LuArrowLeftRight, { size: 17 }), title: detail.analysis.foreign_identity?.engine === "helixsr" ? `HelixSR${detail.analysis.foreign_identity.variant === "unknown" ? "" : ` ${detail.analysis.foreign_identity.variant.toUpperCase()}`}` : t("up.foreign.title"), sub: detail.analysis.foreign_identity?.engine === "helixsr" ? t("up.helix.foreign", { name: "HelixSR" }) : t("up.foreign.body") })) : (SP_JSX.jsx(StatusLine, { title: t("up.state.none") })), detail.auto_correction?.state === "exhausted" && SP_JSX.jsx(Note, { tone: "warn", children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkanExhausted" : "up.autoCorrection.exhausted") }), (detail.auto_correction?.state === "testing" || detail.auto_correction?.state === "applied") && (SP_JSX.jsx(Note, { children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkan" : "up.autoCorrection.release") })), install && status !== "broken" && detail.auto_repair_attempt?.result === "success" && SP_JSX.jsx(Note, { children: t("up.autoRepair.success") }), !detail.native && !externalHelix && SP_JSX.jsx(ModelPicker, { onPendingChoice: setPendingModel, gpu: overview.gpu, duo: duo, appid: appid, spatial: spatial, onSpatial: selectSpatial, builds: builds, choice: choice, inputs: inputs, protonEnv: protonEnv, dllTargets: detail.analysis.dll_targets, disabled: running || foreignBusy, onChange: changeChoice, testedDefault: tested }), !detail.native && !spatial && selectedEngine === "optiscaler" && !!detail.recipe_info?.user_files?.length && (SP_JSX.jsx(UserFiles, { appid: appid, files: detail.recipe_info.user_files, disabled: running || foreignBusy, onDetail: (next) => { if (next.install)
+                                    ? t("up.status.loadedNeedsMod") : t(`up.status.${status}`), tone: status === "broken" ? "danger" : status === "loaded" || fallback ? "warn" : undefined })) : detail.analysis.foreign ? (SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(LuArrowLeftRight, { size: 17 }), title: detail.analysis.foreign_identity?.engine === "helixsr" ? `HelixSR${detail.analysis.foreign_identity.variant === "unknown" ? "" : ` ${detail.analysis.foreign_identity.variant.toUpperCase()}`}` : t("up.foreign.title"), sub: detail.analysis.foreign_identity?.engine === "helixsr" ? t("up.helix.foreign", { name: "HelixSR" }) : t("up.foreign.body") })) : (SP_JSX.jsx(StatusLine, { title: t("up.state.none") })), detail.auto_correction?.state === "exhausted" && SP_JSX.jsx(Note, { tone: "warn", children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkanExhausted" : "up.autoCorrection.exhausted") }), (detail.auto_correction?.state === "testing" || detail.auto_correction?.state === "applied") && (SP_JSX.jsx(Note, { children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkan" : "up.autoCorrection.release") })), install && status !== "broken" && detail.auto_repair_attempt?.result === "success" && SP_JSX.jsx(Note, { children: t("up.autoRepair.success") }), !detail.native && !externalHelix && SP_JSX.jsx(ModelPicker, { onPendingChoice: setPendingModel, gpu: overview.gpu, duo: duo, appid: appid, spatial: spatial, onSpatial: selectSpatial, builds: builds, choice: choice, inputs: inputs, protonEnv: protonEnv, dllTargets: detail.analysis.dll_targets, disabled: running || foreignBusy, onChange: changeChoice, testedDefault: tested }), detail.eclipse && SP_JSX.jsx(EclipseMod, { appid: appid, mod: detail.eclipse, onDetail: setDetail, disabled: running || foreignBusy || gameRunning || !!detail.updating }, appid), !detail.native && !spatial && selectedEngine === "optiscaler" && !!detail.recipe_info?.user_files?.length && (SP_JSX.jsx(UserFiles, { appid: appid, files: detail.recipe_info.user_files, disabled: running || foreignBusy, onDetail: (next) => { if (next.install)
                             markPendingReinstall(appid); setDetail(next); } })), modCard && (SP_JSX.jsx(ModFile, { appid: appid, mod: detail.mod ?? null, needed: !!detail.recipe_info?.needs.includes("mod"), name: wikiModName(detail.recipe_info?.page), download: modDownload(detail), disabled: running || foreignBusy || gameRunning, onDetail: (next) => { if (next.install && !next.mod?.applied)
                             markPendingReinstall(appid); setDetail(next); }, onApply: install ? reinstall : undefined })), (detail.native || externalHelix) && SP_JSX.jsx(ListRow, { label: "Mako", chevron: true, disabled: running || foreignBusy, onPress: () => selectSpatial(!spatial) }), wikiUpdating && (SP_JSX.jsxs("span", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx(Spinner, { size: 10 }), " ", t("up.wiki.updating")] })), detail.launcher && SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t(`up.launcher.${detail.launcher}`) }), detail.shortcut && !detail.native && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx("span", { style: { flex: 1 }, children: detail.identity?.steam_appid
                                     ? t("up.identity.known", { name: detail.identity.name ?? String(detail.identity.steam_appid) })
@@ -70824,6 +71010,14 @@ function scopedAmbientAccess(provider, themeId, owner) {
                 releaseSelection = provider.select(themeId, appid == null ? null : String(appid));
                 releases.add(releaseSelection);
             },
+            releaseSelection() {
+                if (!releaseSelection)
+                    return;
+                const release = releaseSelection;
+                releaseSelection = null;
+                releases.delete(release);
+                release();
+            },
         } : {}),
         subscribe: (listener) => track(provider.subscribe(listener)),
         ...(provider.pickImage ? {
@@ -71138,7 +71332,7 @@ class ThemeExtensionRuntimeHost {
                 });
                 for (const [fingerprint, runtime] of this.active) {
                     if (runtime.themeName === installing)
-                        this.stop(fingerprint);
+                        this.stop("install", fingerprint);
                 }
                 if (selection)
                     this.pending.delete(selection.fingerprint);
@@ -71166,7 +71360,7 @@ class ThemeExtensionRuntimeHost {
         this.unclassifiable.clear();
         if (snapshot.status !== "ready" || !snapshot.themes.some((theme) => theme.enabled)) {
             this.invalidatePending();
-            this.stop();
+            this.stop(snapshot.status === "ready" ? "selection" : "loader");
             return;
         }
         if (this.descriptors === null || this.retryDescriptorRefresh)
@@ -71196,7 +71390,7 @@ class ThemeExtensionRuntimeHost {
             else {
                 this.descriptors = null;
                 this.invalidatePending();
-                this.stop();
+                this.stop("inventory");
             }
             this.log("extension_list_failed");
         });
@@ -71216,7 +71410,7 @@ class ThemeExtensionRuntimeHost {
             return;
         this.disposed = true;
         this.invalidatePending();
-        this.stop();
+        this.stop("document");
         this.payloadRequests.clear();
         this.payloads.clear();
     }
@@ -71251,7 +71445,7 @@ class ThemeExtensionRuntimeHost {
                 this.pending.delete(successor.fingerprint);
             }
             else {
-                this.stop(fingerprint);
+                this.stop("selection", fingerprint);
             }
         }
         for (const fingerprint of [...this.pending.keys()]) {
@@ -71551,7 +71745,7 @@ class ThemeExtensionRuntimeHost {
         this.generation += 1;
         this.pending.clear();
     }
-    stop(fingerprint) {
+    stop(reason, fingerprint) {
         const targets = fingerprint === undefined ? [...this.active.keys()] : [fingerprint];
         for (const target of targets) {
             const runtime = this.active.get(target);
@@ -71563,6 +71757,14 @@ class ThemeExtensionRuntimeHost {
             }
             catch {
                 this.log("extension_dispose_failed");
+            }
+            if (runtime.themeName === "Hooandee Duo") {
+                let state = "unknown";
+                try {
+                    state = this.doc.querySelector("[data-pdc-hyb-host], [data-pdc-hyb-native-home]") ? "masked" : "clear";
+                }
+                catch { /* The Steam window may already be gone. */ }
+                this.log(`duo_stop_${reason}_${state}`);
             }
         }
     }
@@ -71816,10 +72018,36 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
         evaluate,
         log,
     }), () => { void client.refresh(); });
+    let duoEnabled = false;
+    let retry;
+    let deadline;
+    const clearRetry = () => {
+        clearTimeout(retry);
+        clearTimeout(deadline);
+        retry = deadline = undefined;
+    };
     const reconcile = () => {
         if (!classBridgeReady)
             return;
         const { snapshot, runtimeInstallHold } = client.getSnapshot();
+        // Closing Quick Access triggers a fresh read. A failed read is not a request to unload Duo.
+        if (duoEnabled && !runtimeInstallHold && bridge.hasRuntimes() && snapshot.status === "error"
+            && (snapshot.error?.code === "transport" || snapshot.error?.code === "timeout")) {
+            if (deadline === undefined) {
+                log?.("duo_loader_retry");
+                retry = setTimeout(() => { void client.refresh().catch(() => { }); }, REFRESH_MOMENT_SETTLE_MS);
+                deadline = setTimeout(() => {
+                    duoEnabled = false;
+                    reconcile();
+                }, 2000);
+            }
+            return;
+        }
+        if (deadline !== undefined) {
+            clearRetry();
+            log?.(snapshot.status === "ready" ? "duo_loader_ready" : "duo_loader_unavailable");
+        }
+        duoEnabled = snapshot.status === "ready" && snapshot.themes.some(t => t.enabled && t.name === "Hooandee Duo");
         bridge.reconcile(snapshot, runtimeInstallHold ?? undefined);
     };
     const unsubscribe = client.subscribe(reconcile, 30000);
@@ -71860,6 +72088,7 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
         if (stopped)
             return;
         stopped = true;
+        clearRetry();
         unsubscribe();
         stopPackageWatch?.();
         stopMoments?.();
@@ -74298,6 +74527,12 @@ var index = definePlugin(() => {
     const stopArtworkHydration = startArtworkHydration();
     const themeGroups = createGroupsClient({ read: getThemeGroups, write: setThemeGroups, tabMaster: getTabMasterTabs }, globalThis, { doc: document });
     const stopThemesRuntime = startThemesRuntime({
+        log: code => {
+            if (!code.startsWith("duo_"))
+                return console.warn(`[themes:${code}]`);
+            const ok = code.endsWith("_clear") || code === "duo_loader_ready" || code === "duo_loader_retry";
+            void recordUiEvent("themes", code, "", ok).catch(() => { });
+        },
         loadClassMap: async () => {
             const data = await getSteamClassMap();
             return isClassMapData(data) ? data : null;
