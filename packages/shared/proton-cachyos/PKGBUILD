@@ -9,11 +9,11 @@
 # pocknix-proton-prep (pocknix-steam) does the user-dir registration, since the tool dir is
 # root-owned and cannot symlink itself into ~/.local/share/Steam/compatibilitytools.d.
 pkgname=proton-cachyos
-_srctag=11.0-20260703
+_srctag=11.0-20261203
 _build=slr
 _major=${_srctag%%.*}
 pkgver=${_srctag//-/.}
-pkgrel=4
+pkgrel=1
 pkgdesc="CachyOS Proton (official ARM64 build) as a system Steam compatibility tool"
 arch=('aarch64')
 url="https://github.com/CachyOS/proton-cachyos"
@@ -25,7 +25,7 @@ source=("https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-${_
         'compatibilitytool.vdf.in'
         'toolmanifest.vdf'
         'pocknix-proton')
-sha512sums=('54514fc117f2f74cfbc8e9a321a0432513fd44d875ce1c0c48c72af0518d683f3d16ff755d213c0fb42d6e8a1db2a290e9ab883e3505baccc4f43e5e9e692a09'
+sha512sums=('23c1b311835114ebeb75f01d57b4816a8abac0902026a6123b6675b52bf73aaa0ca03f47b81ac82f2a5fe76c12e3a635a79ecc2440466a067ea6641339a48e5b'
             'SKIP'
             'SKIP'
             'SKIP')
