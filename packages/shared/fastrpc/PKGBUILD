@@ -32,6 +32,7 @@ build() {
   autoreconf -fiv
   ./configure \
     --prefix=/usr \
+    --sbindir=/usr/bin \
     --with-config-base-dir=/usr/share/hexagon-dsp \
     --with-systemdsystemunitdir=/usr/lib/systemd/system \
     --with-udevrulesdir=/usr/lib/udev/rules.d \
