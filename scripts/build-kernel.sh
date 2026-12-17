@@ -230,6 +230,7 @@ configure() {
   #    tracefs). ROCKNIX/ArmadaOS ship it =m; the synced ROCKNIX config we base on leaves
   #    it off. Needed to diagnose why the Odin 3 charger firmware never reports USB as a
   #    charging source under Linux (battery does not charge). Harmless: never autoloaded.
+  # FastRPC (CDSP/HTP) necesita /dev/dma_heap/system (DMABUF_HEAPS_SYSTEM).
   "${KSRC}/scripts/config" --file "${KSRC}/.config" \
     --module QCOM_Q6V5_PAS \
     --module QCOM_PMIC_PDCHARGER_ULOG \
@@ -237,7 +238,6 @@ configure() {
     --enable PM_SLEEP_DEBUG \
     --enable UNICODE \
     --enable BTRFS_FS \
-    # FastRPC (CDSP/HTP) necesita /dev/dma_heap/system
     --enable DMABUF_HEAPS \
     --enable DMABUF_HEAPS_SYSTEM \
     --enable MMC_SDHCI_MSM_DOWNSTREAM \

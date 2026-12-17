@@ -36,7 +36,7 @@ build() {
     --with-systemdsystemunitdir=/usr/lib/systemd/system \
     --with-udevrulesdir=/usr/lib/udev/rules.d \
     --with-sysusersdir=/usr/lib/sysusers.d
-  make
+  make -j"$(nproc)"
 }
 
 package() {
