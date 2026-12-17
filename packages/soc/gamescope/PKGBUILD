@@ -11,7 +11,7 @@
 # -ogc1 ya trae todo Valve 3.16.31.
 #
 # Parches de armada: https://github.com/armada-os/armada/tree/main/packages/gamescope/patches
-#   (en su serie no existe el 0008; ver su PATCHES.md). Descartados aqui: ninguno (entra la serie completa)
+#   (0008 BT.2390 EETF integrado el 17/12; adaptado sin el diff de tests porque la base -ogc1 no trae tests/test_color_helpers.cpp). Descartados aqui: ninguno (entra la serie completa)
 #   (ya incluidos en el base / no aplican). Novedades frente a nuestra copia vieja:
 #   0022 (mangoapp: cola compartida con un cliente lease), 0023, 0024, 0025,
 #   0026 (SGSR para peticiones FSR en SDR), 0027 (limite de FPS del QAM anclado al reloj).
@@ -25,7 +25,7 @@
 pkgname=gamescope
 epoch=1
 pkgver=3.16.31.ogc1.20260928.afd6eac6
-pkgrel=1
+pkgrel=2
 _commit=afd6eac6e1b5045119831b63854bad68ec4fd92c
 install=gamescope.install
 pkgdesc="SteamOS session compositing WM — OGC base + armada HDR patches (msm/rotated panels)"
@@ -53,6 +53,7 @@ source=("gamescope::git+https://github.com/OpenGamingCollective/gamescope.git#co
         '0005-wsi-filter-hdr-formats-by-underlying-support.patch'
         '0006-color-scale-sdr-white-on-gamma22-hdr-output.patch'
         '0007-expose-client-sampleable-formats.patch'
+        '0008-color-keep-the-bt2390-eetf-inside-its-domain.patch'
         '0009-main-add-opt-in-force-vulkan-realtime.patch'
         '0010-color-fall-back-to-app-hdr-metadata-for-tonemapping.patch'
         '0011-wlserver-implement-drm-lease-v1.patch'
@@ -75,7 +76,7 @@ source=("gamescope::git+https://github.com/OpenGamingCollective/gamescope.git#co
         '0028-improve-frame-pacing.patch'
         # --- nuestros ---
         '0010-DRMBackend-add-rotated-output-max-height.patch')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd gamescope
@@ -89,6 +90,7 @@ prepare() {
     0005-wsi-filter-hdr-formats-by-underlying-support \
     0006-color-scale-sdr-white-on-gamma22-hdr-output \
     0007-expose-client-sampleable-formats \
+    0008-color-keep-the-bt2390-eetf-inside-its-domain \
     0009-main-add-opt-in-force-vulkan-realtime \
     0010-color-fall-back-to-app-hdr-metadata-for-tonemapping \
     0011-wlserver-implement-drm-lease-v1 \

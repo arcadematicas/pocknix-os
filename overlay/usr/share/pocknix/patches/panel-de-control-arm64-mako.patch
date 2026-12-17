@@ -1,13 +1,14 @@
 --- a/py_modules/upscalers/mako.py
 +++ b/py_modules/upscalers/mako.py
-@@ -42,12 +42,36 @@
- PAYLOAD5 = PAYLOAD + ("lib/mako-fg/version.json", "lib/mako-fg/mako-fg-host",
-                       "lib/mako-fg/model/weights.bin", "lib/mako-fg/model/ops.spv",
-                       "lib/mako-fg/model/transport.spv", "lib/mako-fg/model/mixture.spv")
+@@ -60,6 +60,29 @@
+                   "clarity": ("makoClarity", "Clarity.fx"),
+                   "sepia": ("makoSepia", "Sepia.fx"),
+                   "monochrome": ("makoMonochrome", "Monochrome.fx")}
 +# aarch64 (calvOS): upstream solo publica x86_64. Se usa la build comunitaria del MISMO
 +# Renderer v5.0.0 (Ken5998/mako-arm64, GPL-3.0). En ARM no hay lib32 ni el JSON .x86 (un unico
 +# layer JSON) y ademas trae la capa de escalado separada. El motor 5 (MAKO FG) es el unico
 +# posible en ARM: su host es x86-64 y corre por FEX (experimental); LSFG va nativo en la capa.
++# La build ARM no incluye los shaders vkBasalt de PDC, asi que shaders_enabled no esta disponible.
 +VERSION5_ARM = "5.0.0"
 +ASSET5_ARM = Asset("mako-render-5.0.0-arm64", "MAKO-Renderer-v5.0.0-linux-arm64.tar.gz",
 +                   "3bace05df3c99508f84f403d7a6585de6e2351411bde6fc844141e1e1c854aad", 11218307,
@@ -29,15 +30,16 @@
  FLOW = {"quality": 1.0, "balanced": 0.75, "performance": 0.5, "fastest": 0.25}
  FG_MODES = ("quality", "balanced", "performance", "extra-performance")
  LAUNCH_RECORDS = 4
- DEFAULTS = {"enabled": True, "engine": 4, "mode": "fixed", "multiplier": 2, "target_fps": 120,
+@@ -67,6 +90,8 @@
              "max_multiplier": 3, "flow": "quality", "flow_scale": 0.75, "fg_mode": "balanced", "performance": False,
-             "scaling_enabled": False, "scaling_factor": 1.5, "scaling_sharpness": 0.8, "hdr": False}
+             "scaling_enabled": False, "scaling_factor": 1.5, "scaling_sharpness": 0.8, "hdr": False,
+             "shaders_enabled": False, "shader_effect": "vibrance"}
 +if _arm():
 +    DEFAULTS["engine"] = 5
  LOG = logging.getLogger(__name__)
  MAX_JSON = 128 * 1024
  MAX_PROBE = 64 * 1024
-@@ -280,9 +304,11 @@
+@@ -334,9 +359,11 @@
              return state, self.prefix, PAYLOAD, VERSION
          if not isinstance(state.get('v5'), dict):
              state['v5'] = {}
@@ -50,7 +52,16 @@
          if profile.get('engine') in (4, 5):
              return profile['engine']
          # Paused profiles written before they recorded their engine: MAKO 5 configs name their model.
-@@ -301,15 +327,15 @@
+@@ -356,6 +383,8 @@
+             for name in payload) and set(files) == set(payload)
+ 
+     def _shaders_installed(self, state):
++        if _arm():
++            return False
+         files = state.get('v5', {}).get('files', {})
+         return (isinstance(files, dict) and set(SHADER_PAYLOAD) <= set(files)
+                 and all((self.prefix5 / name).is_file() and not (self.prefix5 / name).is_symlink()
+@@ -365,15 +394,15 @@
          screen_hdr = self._display_hdr()
          with self._lock:
              state = self._state()
@@ -69,7 +80,7 @@
              profiles = {}
              for key, value in list(state['profiles'].items())[:256]:
                  if not isinstance(value, dict) or not re.fullmatch(r'[0-9]{1,20}', key):
-@@ -326,7 +352,7 @@
+@@ -391,7 +420,7 @@
              return {'installed': installed, 'ready': reason is None, 'reason': reason, 'v5': v5,
                      'foreign_hdr': hdr_source is not None, 'foreign_hdr_source': hdr_source, 'display_hdr': screen_hdr,
                      'notice_dismissed': state.get('notice_dismissed') is True,
@@ -78,7 +89,7 @@
                      'foreign': (self.home / '.local/bin/mako-run').exists() or (self.home / '.local/bin/mako-launch').exists(),
                      'profiles': profiles}
  
-@@ -438,10 +464,13 @@
+@@ -503,15 +532,18 @@
              return self.status()
  
      def install(self, cache, progress=None, cancelled=None, *, asset=None, version=None, before_commit=None, line=4, require_installed=False):
@@ -92,9 +103,24 @@
 -        if platform.machine().lower() not in ('x86_64', 'amd64'):
 +        if platform.machine().lower() not in ('x86_64', 'amd64', 'aarch64', 'arm64'):
              raise MakoError('mako_arch')
-         with self._lock:
-             state = self._state()
-@@ -480,11 +509,21 @@
+ 
+         def satisfied(state, record, default_version):
+             current = record.get('version', default_version)
+-            if line == 5 and not self._shaders_installed(state):
++            if line == 5 and not _arm() and not self._shaders_installed(state):
+                 # Repair an old payload only with the same or a newer release.
+                 requested = _renderer_version(version or default_version)
+                 if _renderer_version(current) > requested:
+@@ -540,7 +572,7 @@
+                 if satisfied(state, record, default_version):
+                     return self.status()
+             version = version or default_version
+-            if line == 5 and _renderer_version(version) < SHADER_MIN:
++            if line == 5 and not _arm() and _renderer_version(version) < SHADER_MIN:
+                 payload = PAYLOAD5_LEGACY
+             self._safe(prefix)
+             # A prefix with no valid install record is a leftover of an interrupted install or of wiped plugin data:
+@@ -558,11 +590,21 @@
              backup = staging.with_name(staging.name + "-previous")
              try:
                  found = set()
@@ -117,7 +143,7 @@
                          if name not in payload:
                              continue
                          if name in found or not member.isfile() or not 0 < member.size <= 64 * 1024 * 1024:
-@@ -691,7 +730,7 @@
+@@ -794,11 +836,14 @@
                      self._event(state, 'remove', appid)
                      self._persist_files(changes, state)
                      return {**result, 'env': {}, 'wrappers': [], 'profile': None}
@@ -126,3 +152,10 @@
                      raise MakoError('mako_arch')
                  if appid not in state['profiles'] and len(state['profiles']) + len(paused) >= 256 and appid not in paused:
                      raise MakoError('mako_profile_limit')
+                 line = options['engine']
++                if _arm() and line == 4:
++                    line = 5
++                    options = {**options, 'engine': 5}
+                 self._verify_install(state, line)
+                 _, prefix, _, _ = self._line(state, line)
+                 if options['shaders_enabled'] and not self._shaders_installed(state):

@@ -9,7 +9,7 @@ pkgver=26.3.1
 # Tarball de release 26.3.1 (2026-11-18): primer point release de la 26.3, ~200 fixes
 # (Turnip tu/autotune, freedreno a5xx, ir3). Antes: snapshot de mesa main 26.3.0-devel.
 _srcver=26.3.1
-pkgrel=1
+pkgrel=2
 pkgdesc="Mesa 26.3.1 trimmed for the RP6/SM8550: freedreno GL + turnip Vulkan, cortex-x3 tuned"
 arch=('aarch64')
 url="https://www.mesa3d.org/"
@@ -30,6 +30,13 @@ source=("https://archive.mesa3d.org/mesa-${_srcver}.tar.xz"
         "0023-driconf-support-application-versions-attribute-on-engine.patch"
         "0024-tu-apply-tu-enable-ssbo-emulation-workaround-to-all-ue5-games.patch"
         "0025-tu-make-all-descriptor-sets-available-to-vkd3d-proton.patch"
+        "0026-tu-skip-flush-invalidate-of-host-coherent-memory.patch"
+        "0028-tu-expose-softfloat64.patch"
+        "0029-tu-flush-when-ending-a-command-buffer-in-a-suspended-chain.patch"
+        "0031-tu-enable-8-bit-storage-on-a6xx-gen3.patch"
+        "0032-tu-hide-descriptor-buffers-on-a6xx-gen3-with-8-bit-storage.patch"
+        "0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch"
+        "0034-freedreno-align-ubwc-images-to-32-kib-on-a650.patch"
 )
 sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
             '99ef9e9d4b4855a5b932c880d74ec65101690013a326e3aeed3f37ebd1b39558'
@@ -37,12 +44,21 @@ sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
             'bfb5da7c0c6e4bf9382dae6a5262bbc65b914f5dd0c412e1d8d3033124533194'
             'ec90c78aa41d6268310ba7100c0280c2a0a08348998fd43419b763623975fb2b'
             '4d7abc7447a8ef8c651b343b8e061421a49c48b085e30ce9a828e61231edbab8'
+            '88f6d7fa3894508e8f75abdf045773a5423777e05042e79c67bf951e43a3aeef'
+            'b57a03d63f9b34501551ecb62e5fc59ed4432e04b4cbfff8b39b5f9aa2e22c31'
+            '9922594285e21ce7bc0e1879e1d5c2bb0db50077b1161affeaff2b5c3dfd5635'
+            '84c38135b15611e5691cb48f65d7533453c88651c0e7caff81b29a087339a413'
+            'edadd8634dab8e928b5c5d78a551bd8c88d1b72ff7a9b4b02b24805b334f425f'
+            '06c5ff3a55fbf114c293b30ad875dde8dbf17c80582ab9155f5e96cc5e5bf443'
+            'c6c02d343b9a79e0012d143be534f3d7b25d7139eb7bb0f3319d30a06873b244'
 )
 
 prepare() {
   cd "mesa-${_srcver}"
   # Armada 26.3.1: SSBO emulation/MIO Adreno 7xx + driconf/vkd3d-proton fixes.
-  for p in "${srcdir}"/0021-*.patch "${srcdir}"/0022-*.patch "${srcdir}"/0023-*.patch "${srcdir}"/0024-*.patch "${srcdir}"/0025-*.patch; do
+  for p in "${srcdir}"/0021-*.patch "${srcdir}"/0022-*.patch "${srcdir}"/0023-*.patch "${srcdir}"/0024-*.patch "${srcdir}"/0025-*.patch \
+           "${srcdir}"/0026-*.patch "${srcdir}"/0028-*.patch "${srcdir}"/0029-*.patch \
+           "${srcdir}"/0031-*.patch "${srcdir}"/0032-*.patch "${srcdir}"/0033-*.patch "${srcdir}"/0034-*.patch; do
     patch -Np1 -i "$p"
   done
   # package release in the version string so Chromium/CEF (steamwebhelper) invalidates

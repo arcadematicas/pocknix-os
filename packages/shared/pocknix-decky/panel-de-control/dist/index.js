@@ -1304,12 +1304,13 @@ function detailsOf(d) {
         ...(typeof d?.strLaunchOptions === "string" ? {} : { launchKnown: false }),
         compatName: d?.strCompatToolName ?? "",
         compatDisplay: d?.strCompatToolDisplayName ?? "",
+        compatPriority: d?.nCompatToolPriority,
     };
 }
 /** Read a game's launch options + compat tool together, preferring the details
  *  callback (fresh) over the often-empty/stale sync cache. Resolves NULL when
  *  nothing real could be read — callers must NOT treat that as an empty string. */
-function readAppDetails(appid, timeoutMs = 1200) {
+function readAppDetails(appid, timeoutMs = 1200, allowCache = true) {
     return new Promise((resolve) => {
         let done = false;
         let unreg;
@@ -1326,7 +1327,17 @@ function readAppDetails(appid, timeoutMs = 1200) {
             resolve(v);
         };
         try {
-            unreg = w$1.SteamClient?.Apps?.RegisterForAppDetails?.(appid, (d) => finish(detailsOf(d)));
+            unreg = w$1.SteamClient?.Apps?.RegisterForAppDetails?.(appid, (d) => {
+                if (done)
+                    return;
+                const details = detailsOf(d);
+                if (details.compatName && details.compatPriority != null) {
+                    const assigned = assignedProton(appid);
+                    if (assigned && (details.compatPriority !== 250 || details.compatName !== assigned))
+                        rememberProton(appid, "");
+                }
+                finish(details);
+            });
             if (done)
                 unreg?.unregister?.();
         }
@@ -1334,6 +1345,8 @@ function readAppDetails(appid, timeoutMs = 1200) {
             /* ignore */
         }
         setTimeout(() => {
+            if (done || !allowCache)
+                return finish(null);
             try {
                 const d = w$1.appDetailsStore?.GetAppDetails?.(appid);
                 finish(d ? detailsOf(d) : null);
@@ -1343,6 +1356,53 @@ function readAppDetails(appid, timeoutMs = 1200) {
             }
         }, timeoutMs);
     });
+}
+const protonAssignments = new Map();
+function assignedProton(appid) {
+    const cached = protonAssignments.get(appid);
+    if (cached !== undefined)
+        return cached;
+    try {
+        return localStorage.getItem(`pdc.proton.${appid}`);
+    }
+    catch {
+        return null;
+    }
+}
+function rememberProton(appid, tool) {
+    protonAssignments.set(appid, tool);
+    try {
+        if (tool)
+            localStorage.setItem(`pdc.proton.${appid}`, tool);
+        else
+            localStorage.removeItem(`pdc.proton.${appid}`);
+    }
+    catch { /* The in-memory receipt still survives closing the game view. */ }
+}
+/** Steam returns void. Only a fresh details callback can confirm the new mapping. */
+async function changeTestedProton(appid, tool, reset) {
+    const apps = w$1.SteamClient?.Apps;
+    if (!apps?.SpecifyCompatTool || !["proton_11", "proton_experimental"].includes(tool))
+        return null;
+    const before = await readAppDetails(appid, 1200, false);
+    if (!before?.compatName || before.compatPriority == null)
+        return null;
+    if (reset ? assignedProton(appid) !== tool || before.compatPriority !== 250 || before.compatName !== tool
+        : before.compatPriority >= 250 || before.compatName === tool)
+        return null;
+    apps.SpecifyCompatTool(appid, reset ? "" : tool);
+    for (const delay of [100, 400, 800, 1200]) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        const after = await readAppDetails(appid, 1200, false);
+        if (after?.compatPriority === 250 && after.compatName && after.compatName !== tool)
+            return null;
+        if (after?.compatPriority != null && (reset ? after.compatPriority < 250
+            : after.compatName === tool && after.compatPriority === 250)) {
+            rememberProton(appid, reset ? "" : tool);
+            return after;
+        }
+    }
+    return null;
 }
 /** Write a game's launch-options string. Non-Steam shortcuts have their own setter.
  *  Returns false when no setter exists or the call throws — callers must not report
@@ -2170,6 +2230,7 @@ const getUpscalerIni = callable("get_upscaler_ini");
 const setUpscalerIni = callable("set_upscaler_ini");
 const getUpscalerLive = callable("get_upscaler_live");
 const refreshFrameGenEngine = callable("refresh_framegen_engine");
+const confirmLsfgClear = callable("confirm_lsfg_clear");
 const adoptForeignLsfg = callable("adopt_foreign_lsfg");
 const restoreForeignLsfg = callable("restore_foreign_lsfg");
 const adoptForeignUpscaler = callable("adopt_foreign_upscaler");
@@ -2861,6 +2922,10 @@ const it$4 = {
     "up.build.mayNotRun": "Potrebbe non funzionare sulla tua GPU",
     "up.repair": "Ripara",
     "up.proton.note": "Proton sostituisce l'FSR 3.1 del gioco con FSR 4 all'avvio. Non tocca file, ma non lascia un registro che Panel possa controllare. Nel gioco, scegli AMD FSR",
+    "up.proton.tested": "Testato con {version}",
+    "up.proton.apply": "Usa la versione testata di Proton",
+    "up.proton.reset": "Ripristina la scelta automatica di Proton",
+    "up.proton.error": "Modifica non confermata. Controlla la compatibilità in Steam.",
     "up.proton.needsProton": "{name} richiede un Proton che lo includa, come Proton-GE",
     "up.error.proton_no_fsr": "Questo gioco non ha FSR 3.1, quindi Proton non ha niente da sostituire",
     "up.recipe.broken": "Secondo la wiki di OptiScaler, in questo gioco non funziona",
@@ -2876,6 +2941,14 @@ const it$4 = {
     "up.mako.usePanel": "Usa Panel de Control",
     "up.mako.hdr": "HDR",
     "up.mako.hdrHint": "Mostra l'HDR del gioco tramite Mako. Se l'immagine è sbagliata, disattivalo.",
+    "up.mako.shaders": "Shader di Mako",
+    "up.mako.shadersHint": "Attiva gli effetti visivi dopo aver riavviato il gioco.",
+    "up.mako.shadersCloseGame": "Chiudi il gioco per preparare gli effetti visivi.",
+    "up.mako.shaders.effect": "Effetto",
+    "up.mako.shaders.vibrance": "Vividezza",
+    "up.mako.shaders.clarity": "Chiarezza",
+    "up.mako.shaders.sepia": "Seppia",
+    "up.mako.shaders.monochrome": "Bianco e nero",
     "up.mako.leftover.clear": "Rimuovi la configurazione del plugin MAKO",
     "up.recipe.blocked": "Manca una procedura compatibile per preparare questo gioco",
     "up.phase.dependencies": "Preparazione delle dipendenze del gioco",
@@ -3411,6 +3484,8 @@ const it$4 = {
     "params.sub.render": "Grafica e finestra",
     "params.sub.dlls": "Librerie (DLL)",
     "params.sub.gameArgs": "Opzioni del gioco",
+    "params.duplicateHud": "Se usi già l’HUD di Steam o del Pannello, MangoHud può mostrarne un secondo. La modifica si applica al prossimo avvio del gioco.",
+    "params.removeMangoHud": "Rimuovi MangoHud da questo gioco",
     "params.pill.mangohud": "MangoHud",
     "params.pill.mangohud.desc": "Mostra FPS, temperatura e consumo sopra il gioco.",
     "params.pill.gamemode": "GameMode",
@@ -3517,6 +3592,8 @@ const it$4 = {
     "mandos.inherit": "Questo gioco usa la configurazione globale finché non modifichi un pulsante.",
     "mandos.remap.reset": "Ripristina valori predefiniti",
     "mandos.remap.default": "Predefinito",
+    "mandos.desc.selective": "Aggiungi scorciatoie ai pulsanti posteriori. Se un pulsante ha già un’azione in Steam Input, potrebbero essere eseguite entrambe.",
+    "mandos.remap.failed": "Impossibile applicare la scorciatoia. Verifica che InputPlumber sia installato e riprova.",
     "mandos.settings.title": "Impostazioni controller",
     "mandos.settings.note": "Per rimappare i pulsanti posteriori per ogni gioco, seleziona «Steam Input» e configurali in Steam.",
     "mandos.targets.buttons": "Pulsanti",
@@ -3716,6 +3793,8 @@ const it$4 = {
     "fans.suggest.tone.balanced": "Fresco e silenzioso",
     "fans.suggest.tone.cool": "Privilegia temperature basse",
     "system.brightness": "Luminosità",
+    "system.adaptiveBrightness": "Luminosità adattiva",
+    "system.adaptiveBrightness.desc": "Steam regola la luminosità in base alla luce ambientale. Disattiva questa opzione per mantenere il livello scelto dopo il riavvio.",
     "system.volume": "Volume",
     "system.unavailable": "Non disponibile su questo dispositivo.",
     "system.on": "attivato",
@@ -3801,6 +3880,8 @@ const it$4 = {
     "system.battery.capacity": "Capacità",
     "system.battery.limit": "Limite di carica",
     "system.battery.limit.desc": "Protegge la batteria limitando la carica massima.",
+    "system.battery.limit.unconfirmed": "Il dispositivo non ha confermato il limite del {percent}%. La ricarica potrebbe continuare oltre il limite.",
+    "system.battery.limit.forget": "Cancella il limite salvato",
     "system.battery.limit.fixed": "Limita la carica al {percent}% come stabilito dal firmware.",
     "system.battery.fullOnce.title": "Carica completa temporanea",
     "system.battery.fullOnce.ready": "Ignora temporaneamente il limite del {percent}% fino alla carica completa o per un massimo di 24 ore.",
@@ -3890,6 +3971,7 @@ const it$4 = {
     "tdp.fwmode.active": "In questa modalità, il firmware controlla la potenza, e la ventola finché Ventole è su Auto. Sposta il cursore per personalizzarle.",
     "tdp.fwmode.custom": "Modalità personalizzata: regola la potenza con il cursore.",
     "tdp.boost.title": "Boost",
+    "tdp.boost.gamePeak": "Picco misurato in questa partita: {watts} W. Limite di potenza sostenuta in quel momento: {pl1} W.",
     "tdp.boost.mode.estable": "Stabile",
     "tdp.boost.mode.auto": "Auto",
     "tdp.boost.mode.custom": "Personalizzato",
@@ -4755,6 +4837,10 @@ const de$4 = {
     "up.build.mayNotRun": "Läuft eventuell nicht auf deiner GPU",
     "up.repair": "Reparieren",
     "up.proton.note": "Proton ersetzt beim Start das FSR 3.1 des Spiels durch FSR 4. Es ändert keine Dateien, hinterlässt aber kein Protokoll, das Panel prüfen kann. Wähle im Spiel AMD FSR",
+    "up.proton.tested": "Getestet mit {version}",
+    "up.proton.apply": "Getestete Proton-Version verwenden",
+    "up.proton.reset": "Proton wieder automatisch auswählen",
+    "up.proton.error": "Änderung nicht bestätigt. Prüfe die Kompatibilität in Steam.",
     "up.proton.needsProton": "{name} braucht ein Proton, das es mitbringt, zum Beispiel Proton-GE",
     "up.error.proton_no_fsr": "Dieses Spiel hat kein FSR 3.1, Proton kann also nichts ersetzen",
     "up.recipe.broken": "Laut OptiScaler-Wiki funktioniert es in diesem Spiel nicht",
@@ -4770,6 +4856,14 @@ const de$4 = {
     "up.mako.usePanel": "Panel de Control verwenden",
     "up.mako.hdr": "HDR",
     "up.mako.hdrHint": "Zeigt das HDR des Spiels über Mako an. Sieht es falsch aus, schalte es aus.",
+    "up.mako.shaders": "Mako-Shader",
+    "up.mako.shadersHint": "Aktiviert Bildeffekte nach einem Neustart des Spiels.",
+    "up.mako.shadersCloseGame": "Schließe das Spiel, um Bildeffekte vorzubereiten.",
+    "up.mako.shaders.effect": "Effekt",
+    "up.mako.shaders.vibrance": "Lebendigkeit",
+    "up.mako.shaders.clarity": "Klarheit",
+    "up.mako.shaders.sepia": "Sepia",
+    "up.mako.shaders.monochrome": "Schwarzweiß",
     "up.mako.leftover.clear": "Konfiguration des MAKO-Plugins entfernen",
     "up.recipe.blocked": "Zum Vorbereiten dieses Spiels fehlt eine kompatible Anleitung",
     "up.phase.dependencies": "Spielabhängigkeiten werden vorbereitet",
@@ -5436,6 +5530,8 @@ const de$4 = {
     "params.sub.render": "Grafik und Fenster",
     "params.sub.dlls": "Bibliotheken (DLL)",
     "params.sub.gameArgs": "Spieloptionen",
+    "params.duplicateHud": "Wenn du bereits das HUD von Steam oder Panel nutzt, kann MangoHud ein zweites anzeigen. Die Änderung gilt ab dem nächsten Spielstart.",
+    "params.removeMangoHud": "MangoHud für dieses Spiel entfernen",
     "params.pill.mangohud": "MangoHud",
     "params.pill.mangohud.desc": "Zeigt FPS, Temperatur und Verbrauch über dem Spiel an.",
     "params.pill.gamemode": "GameMode",
@@ -5542,6 +5638,8 @@ const de$4 = {
     "mandos.inherit": "Dieses Spiel verwendet die globale Konfiguration, bis du eine Taste änderst.",
     "mandos.remap.reset": "Standardwerte wiederherstellen",
     "mandos.remap.default": "Standard",
+    "mandos.desc.selective": "Füge den Rücktasten Kurzbefehle hinzu. Ist eine Taste bereits in Steam Input belegt, können beide Aktionen ausgelöst werden.",
+    "mandos.remap.failed": "Kurzbefehl konnte nicht angewendet werden. Prüfe, ob InputPlumber installiert ist, und versuche es erneut.",
     "mandos.settings.title": "Controller-Einstellungen",
     "mandos.settings.note": "Wähle Steam Input aus und konfiguriere die Rücktasten in Steam, um sie je Spiel neu zu belegen.",
     "mandos.targets.buttons": "Tasten",
@@ -5743,6 +5841,8 @@ const de$4 = {
     "fans.suggest.tone.balanced": "Kühl und leise",
     "fans.suggest.tone.cool": "Niedrige Temperatur bevorzugen",
     "system.brightness": "Helligkeit",
+    "system.adaptiveBrightness": "Adaptive Helligkeit",
+    "system.adaptiveBrightness.desc": "Steam passt die Helligkeit an das Umgebungslicht an. Schalte dies aus, um deine Einstellung nach einem Neustart beizubehalten.",
     "system.volume": "Lautstärke",
     "system.unavailable": "Auf diesem Gerät nicht verfügbar.",
     "system.on": "aktiviert",
@@ -5828,6 +5928,8 @@ const de$4 = {
     "system.battery.capacity": "Kapazität",
     "system.battery.limit": "Ladelimit",
     "system.battery.limit.desc": "Schützt den Akku, indem der maximale Ladestand begrenzt wird.",
+    "system.battery.limit.unconfirmed": "Das Gerät hat die Ladegrenze von {percent} % nicht bestätigt. Der Akku lädt möglicherweise weiter.",
+    "system.battery.limit.forget": "Gespeicherte Ladegrenze löschen",
     "system.battery.limit.fixed": "Begrenzt den Ladestand auf {percent} %, durch die Firmware vorgegeben.",
     "system.battery.fullOnce.title": "Temporäre Vollladung",
     "system.battery.fullOnce.ready": "Das Limit von {percent}% vorübergehend bis zur Vollladung oder für höchstens 24 Stunden aussetzen.",
@@ -5920,6 +6022,7 @@ const de$4 = {
     "tdp.fwmode.active": "Die Firmware steuert in diesem Modus die Leistung, und den Lüfter, solange Lüfter auf Auto steht. Bewege den Regler, um den Wert anzupassen.",
     "tdp.fwmode.custom": "Benutzerdefinierter Modus: Passe die Leistung mit dem Regler an.",
     "tdp.boost.title": "Boost",
+    "tdp.boost.gamePeak": "Gemessener Spitzenwert in dieser Spielsitzung: {watts} W. Dauerlimit zu diesem Zeitpunkt: {pl1} W.",
     "tdp.boost.mode.estable": "Konstant",
     "tdp.boost.mode.auto": "Auto",
     "tdp.boost.mode.custom": "Benutzerdefiniert",
@@ -6780,6 +6883,10 @@ const ptBR$4 = {
     "up.build.mayNotRun": "Pode não rodar na sua GPU",
     "up.repair": "Reparar",
     "up.proton.note": "O Proton troca o FSR 3.1 do jogo pelo FSR 4 ao iniciar. Não mexe em arquivos, mas também não deixa um registro que o Panel possa verificar. No jogo, escolha AMD FSR",
+    "up.proton.tested": "Testado com {version}",
+    "up.proton.apply": "Usar a versão testada do Proton",
+    "up.proton.reset": "Voltar à seleção automática do Proton",
+    "up.proton.error": "Não foi possível confirmar a alteração. Confira a compatibilidade no Steam.",
     "up.proton.needsProton": "{name} precisa de um Proton que o traga, como o Proton-GE",
     "up.error.proton_no_fsr": "Este jogo não tem FSR 3.1, então o Proton não tem o que trocar",
     "up.recipe.broken": "Segundo a wiki do OptiScaler, não funciona neste jogo",
@@ -6795,6 +6902,14 @@ const ptBR$4 = {
     "up.mako.usePanel": "Usar o Panel de Control",
     "up.mako.hdr": "HDR",
     "up.mako.hdrHint": "Mostra o HDR do jogo por meio do Mako. Se ficar ruim, desative.",
+    "up.mako.shaders": "Shaders do Mako",
+    "up.mako.shadersHint": "Ativa os efeitos visuais depois de reiniciar o jogo.",
+    "up.mako.shadersCloseGame": "Feche o jogo para preparar os efeitos visuais.",
+    "up.mako.shaders.effect": "Efeito",
+    "up.mako.shaders.vibrance": "Vibrância",
+    "up.mako.shaders.clarity": "Clareza",
+    "up.mako.shaders.sepia": "Sépia",
+    "up.mako.shaders.monochrome": "Preto e branco",
     "up.mako.leftover.clear": "Remover a configuração do plugin do MAKO",
     "up.recipe.blocked": "Falta uma receita compatível para preparar este jogo",
     "up.phase.dependencies": "Preparando dependências do jogo",
@@ -7461,6 +7576,8 @@ const ptBR$4 = {
     "params.sub.render": "Gráficos e janela",
     "params.sub.dlls": "Bibliotecas (DLL)",
     "params.sub.gameArgs": "Opções do jogo",
+    "params.duplicateHud": "Se você já usa o HUD do Steam ou do Painel, o MangoHud pode mostrar outro. A mudança vale na próxima vez que abrir o jogo.",
+    "params.removeMangoHud": "Remover o MangoHud deste jogo",
     "params.pill.mangohud": "MangoHud",
     "params.pill.mangohud.desc": "Mostra FPS, temperatura e consumo de energia durante o jogo.",
     "params.pill.gamemode": "GameMode",
@@ -7567,6 +7684,8 @@ const ptBR$4 = {
     "mandos.inherit": "Este jogo usa a configuração global até que você altere um botão.",
     "mandos.remap.reset": "Redefinir para os padrões",
     "mandos.remap.default": "Padrão",
+    "mandos.desc.selective": "Adicione atalhos aos botões traseiros. Se um botão já tiver uma ação no Steam Input, as duas ações poderão ser executadas.",
+    "mandos.remap.failed": "Não foi possível aplicar o atalho. Verifique se o InputPlumber está instalado e tente novamente.",
     "mandos.settings.title": "Configurações do controle",
     "mandos.settings.note": "Para remapear os botões traseiros por jogo, selecione “Steam Input” e configure-os no Steam.",
     "mandos.targets.buttons": "Botões",
@@ -7768,6 +7887,8 @@ const ptBR$4 = {
     "fans.suggest.tone.balanced": "Equilibrado e silencioso",
     "fans.suggest.tone.cool": "Prioriza o resfriamento",
     "system.brightness": "Brilho",
+    "system.adaptiveBrightness": "Brilho adaptativo",
+    "system.adaptiveBrightness.desc": "O Steam ajusta o brilho conforme a luz ambiente. Desative para manter o nível escolhido após reiniciar.",
     "system.volume": "Volume",
     "system.unavailable": "Não disponível neste dispositivo.",
     "system.on": "Ligado",
@@ -7853,6 +7974,8 @@ const ptBR$4 = {
     "system.battery.capacity": "Capacidade",
     "system.battery.limit": "Limite de carga",
     "system.battery.limit.desc": "Protege a bateria limitando a carga máxima.",
+    "system.battery.limit.unconfirmed": "O dispositivo não confirmou o limite de {percent}%. A carga pode continuar além desse limite.",
+    "system.battery.limit.forget": "Apagar limite salvo",
     "system.battery.limit.fixed": "Limita o carregamento a {percent}% (definido pelo firmware).",
     "system.battery.fullOnce.title": "Carga total temporária",
     "system.battery.fullOnce.ready": "Ignora temporariamente o limite de {percent}% até carregar completamente ou por até 24 horas.",
@@ -7945,6 +8068,7 @@ const ptBR$4 = {
     "tdp.fwmode.active": "O firmware controla a energia neste modo, e a ventoinha enquanto Ventoinhas estiver em Auto. Mova o controle deslizante para personalizar.",
     "tdp.fwmode.custom": "Modo personalizado: ajuste a energia com o controle deslizante.",
     "tdp.boost.title": "Boost",
+    "tdp.boost.gamePeak": "Pico medido nesta partida: {watts} W. Limite de potência sustentada naquele momento: {pl1} W.",
     "tdp.boost.mode.estable": "Estável",
     "tdp.boost.mode.auto": "Auto",
     "tdp.boost.mode.custom": "Personalizado",
@@ -8805,6 +8929,10 @@ const fr$4 = {
     "up.build.mayNotRun": "Peut ne pas fonctionner sur votre GPU",
     "up.repair": "Réparer",
     "up.proton.note": "Proton remplace le FSR 3.1 du jeu par FSR 4 au lancement. Aucun fichier n'est modifié, mais il ne laisse aucun journal que Panel puisse vérifier. Dans le jeu, choisissez AMD FSR",
+    "up.proton.tested": "Testé avec {version}",
+    "up.proton.apply": "Utiliser la version testée de Proton",
+    "up.proton.reset": "Rétablir le choix automatique de Proton",
+    "up.proton.error": "Modification non confirmée. Vérifiez la compatibilité dans Steam.",
     "up.proton.needsProton": "{name} nécessite un Proton qui l'inclut, comme Proton-GE",
     "up.error.proton_no_fsr": "Ce jeu n'a pas FSR 3.1, Proton n'a donc rien à remplacer",
     "up.recipe.broken": "D'après le wiki d'OptiScaler, cela ne fonctionne pas dans ce jeu",
@@ -8820,6 +8948,14 @@ const fr$4 = {
     "up.mako.usePanel": "Utiliser Panel de Control",
     "up.mako.hdr": "HDR",
     "up.mako.hdrHint": "Affiche le HDR du jeu via Mako. Si le rendu est mauvais, désactive-le.",
+    "up.mako.shaders": "Shaders Mako",
+    "up.mako.shadersHint": "Active les effets visuels après le redémarrage du jeu.",
+    "up.mako.shadersCloseGame": "Fermez le jeu pour préparer les effets visuels.",
+    "up.mako.shaders.effect": "Effet",
+    "up.mako.shaders.vibrance": "Éclat",
+    "up.mako.shaders.clarity": "Clarté",
+    "up.mako.shaders.sepia": "Sépia",
+    "up.mako.shaders.monochrome": "Noir et blanc",
     "up.mako.leftover.clear": "Retirer la configuration du plugin MAKO",
     "up.recipe.blocked": "Il manque une recette compatible pour préparer ce jeu",
     "up.phase.dependencies": "Préparation des dépendances du jeu",
@@ -9486,6 +9622,8 @@ const fr$4 = {
     "params.sub.render": "Graphismes et fenêtre",
     "params.sub.dlls": "Bibliothèques (DLL)",
     "params.sub.gameArgs": "Options du jeu",
+    "params.duplicateHud": "Si vous utilisez déjà le HUD de Steam ou de Panel, MangoHud peut en afficher un deuxième. Le changement prendra effet au prochain lancement du jeu.",
+    "params.removeMangoHud": "Retirer MangoHud de ce jeu",
     "params.pill.mangohud": "MangoHud",
     "params.pill.mangohud.desc": "Affiche les FPS, la température et la consommation par-dessus le jeu.",
     "params.pill.gamemode": "GameMode",
@@ -9592,6 +9730,8 @@ const fr$4 = {
     "mandos.inherit": "Ce jeu utilise la configuration globale tant que vous ne modifiez aucun bouton.",
     "mandos.remap.reset": "Rétablir les valeurs par défaut",
     "mandos.remap.default": "Par défaut",
+    "mandos.desc.selective": "Ajoutez des raccourcis aux boutons arrière. Si un bouton a déjà une action dans Steam Input, les deux actions peuvent se déclencher.",
+    "mandos.remap.failed": "Impossible d’appliquer le raccourci. Vérifiez qu’InputPlumber est installé et réessayez.",
     "mandos.settings.title": "Paramètres de la manette",
     "mandos.settings.note": "Pour remapper les boutons arrière par jeu, choisissez « Steam Input » et configurez-les dans Steam.",
     "mandos.targets.buttons": "Boutons",
@@ -9793,6 +9933,8 @@ const fr$4 = {
     "fans.suggest.tone.balanced": "Frais et silencieux",
     "fans.suggest.tone.cool": "Priorité au refroidissement",
     "system.brightness": "Luminosité",
+    "system.adaptiveBrightness": "Luminosité adaptative",
+    "system.adaptiveBrightness.desc": "Steam adapte la luminosité à la lumière ambiante. Désactivez cette option pour conserver votre réglage après un redémarrage.",
     "system.volume": "Volume",
     "system.unavailable": "Non disponible sur cet appareil.",
     "system.on": "activé",
@@ -9878,6 +10020,8 @@ const fr$4 = {
     "system.battery.capacity": "Capacité",
     "system.battery.limit": "Limiter la charge",
     "system.battery.limit.desc": "Préserve la batterie en plafonnant la charge maximale.",
+    "system.battery.limit.unconfirmed": "L’appareil n’a pas confirmé la limite de {percent} %. La charge pourrait se poursuivre au-delà.",
+    "system.battery.limit.forget": "Effacer la limite enregistrée",
     "system.battery.limit.fixed": "Charge limitée à {percent} % (limite fixée par le firmware).",
     "system.battery.fullOnce.title": "Charge complète temporaire",
     "system.battery.fullOnce.ready": "Ignore temporairement la limite de {percent} % jusqu'à la charge complète (24 h maximum).",
@@ -9970,6 +10114,7 @@ const fr$4 = {
     "tdp.fwmode.active": "Dans ce mode, le firmware gère la puissance, et le ventilateur tant que Ventilateurs est sur Auto. Déplacez le curseur pour personnaliser.",
     "tdp.fwmode.custom": "Mode personnalisé : réglez la puissance avec le curseur.",
     "tdp.boost.title": "Boost",
+    "tdp.boost.gamePeak": "Pic mesuré pendant cette partie : {watts} W. Limite de puissance soutenue à cet instant : {pl1} W.",
     "tdp.boost.mode.estable": "Stable",
     "tdp.boost.mode.auto": "Auto",
     "tdp.boost.mode.custom": "Personnalisé",
@@ -12258,6 +12403,10 @@ const es$3 = {
     "up.lsfg.restore": "Volver a la configuración anterior",
     "up.quality.native": "Nativa",
     "up.state.none": "Sin escalador de Panel de Control",
+    "up.proton.tested": "Probado con {version}",
+    "up.proton.apply": "Usar el Proton probado",
+    "up.proton.reset": "Volver al Proton automático",
+    "up.proton.error": "No pude confirmar el cambio. Revisa Compatibilidad en Steam.",
     "up.state.recommended": "Recomendado para tu gráfica: {name}.",
     "up.state.working": "{name} funcionando",
     "up.state.installed": "{name} instalado",
@@ -12375,6 +12524,14 @@ const es$3 = {
     "up.mako.usePanel": "Usar Panel de Control",
     "up.mako.hdr": "HDR",
     "up.mako.hdrHint": "Muestra el HDR del juego a través de Mako. Si se ve mal, desactívalo.",
+    "up.mako.shaders": "Shaders de Mako",
+    "up.mako.shadersHint": "Activa los efectos visuales al reiniciar el juego.",
+    "up.mako.shadersCloseGame": "Cierra el juego para preparar los efectos visuales.",
+    "up.mako.shaders.effect": "Efecto",
+    "up.mako.shaders.vibrance": "Vibrancia",
+    "up.mako.shaders.clarity": "Claridad",
+    "up.mako.shaders.sepia": "Sepia",
+    "up.mako.shaders.monochrome": "Blanco y negro",
     "up.mako.leftover.clear": "Quitar la configuración del plugin de MAKO",
     "up.recipe.blocked": "Falta una receta compatible para preparar este juego",
     "up.phase.dependencies": "Preparando dependencias del juego",
@@ -13046,6 +13203,8 @@ const es$3 = {
     "params.sub.gameArgs": "Opciones del juego",
     // Pills · Común
     "params.pill.mangohud": "MangoHud",
+    "params.duplicateHud": "Si ya usas el HUD de Steam o de Panel, MangoHud puede mostrar otro. El cambio se aplica al volver a abrir el juego.",
+    "params.removeMangoHud": "Quitar MangoHud de este juego",
     "params.pill.mangohud.desc": "Muestra FPS, temperatura y consumo sobre el juego.",
     "params.pill.gamemode": "GameMode",
     "params.pill.gamemode.desc": "Prioriza el rendimiento del sistema mientras juegas.",
@@ -13163,6 +13322,8 @@ const es$3 = {
     "mandos.inherit": "Este juego usa la configuración global hasta que cambies un botón.",
     "mandos.remap.reset": "Restablecer valores por defecto",
     "mandos.remap.default": "Por defecto",
+    "mandos.desc.selective": "Añade atajos a los botones traseros. Si un botón ya tiene una acción en Steam Input, pueden ejecutarse las dos.",
+    "mandos.remap.failed": "No se pudo aplicar el atajo. Comprueba que InputPlumber esté instalado y vuelve a intentarlo.",
     "mandos.settings.title": "Ajustes del mando",
     "mandos.settings.note": "Para remapear los botones traseros por juego, elige «Steam Input» y configúralos en Steam.",
     "mandos.targets.buttons": "Botones",
@@ -13366,6 +13527,8 @@ const es$3 = {
     "fans.suggest.tone.balanced": "Fresco y silencioso",
     "fans.suggest.tone.cool": "Prioriza el frescor",
     "system.brightness": "Brillo",
+    "system.adaptiveBrightness": "Brillo adaptativo",
+    "system.adaptiveBrightness.desc": "Steam ajusta el brillo según la luz ambiente. Desactívalo para mantener el nivel elegido al reiniciar.",
     "system.volume": "Volumen",
     "system.unavailable": "No disponible en este dispositivo.",
     "system.on": "activado",
@@ -13451,6 +13614,8 @@ const es$3 = {
     "system.battery.capacity": "Capacidad",
     "system.battery.limit": "Limitar carga",
     "system.battery.limit.desc": "Protege la batería topando la carga máxima.",
+    "system.battery.limit.unconfirmed": "El dispositivo no confirmó el límite del {percent} %. La batería podría seguir cargándose.",
+    "system.battery.limit.forget": "Borrar el límite guardado",
     "system.battery.limit.fixed": "Limita la carga al {percent}% (fijado por el firmware).",
     "system.battery.fullOnce.title": "Carga completa temporal",
     "system.battery.fullOnce.ready": "Ignora temporalmente el límite del {percent}% hasta completar la carga o durante un máximo de 24 h.",
@@ -13543,6 +13708,7 @@ const es$3 = {
     "tdp.fwmode.active": "El firmware controla la potencia en este modo, y el ventilador si en Ventiladores está en Auto. Mueve el deslizador para personalizar.",
     "tdp.fwmode.custom": "Modo personalizado: ajusta la potencia con el deslizador.",
     "tdp.boost.title": "Boost",
+    "tdp.boost.gamePeak": "Pico medido en esta partida: {watts} W. Límite sostenido en ese momento: {pl1} W.",
     "tdp.boost.mode.estable": "Estable",
     "tdp.boost.mode.auto": "Auto",
     "tdp.boost.mode.custom": "Personalizado",
@@ -14306,6 +14472,10 @@ const en$3 = {
     "up.lsfg.restore": "Go back to the previous setup",
     "up.quality.native": "Native",
     "up.state.none": "No Panel de Control upscaler",
+    "up.proton.tested": "Tested with {version}",
+    "up.proton.apply": "Use tested Proton",
+    "up.proton.reset": "Restore automatic Proton",
+    "up.proton.error": "Could not confirm the change. Check Compatibility in Steam.",
     "up.state.recommended": "Recommended for your GPU: {name}.",
     "up.state.working": "{name} working",
     "up.state.installed": "{name} installed",
@@ -14423,6 +14593,14 @@ const en$3 = {
     "up.mako.usePanel": "Use Panel de Control",
     "up.mako.hdr": "HDR",
     "up.mako.hdrHint": "Shows the game's HDR through Mako. If it looks wrong, turn it off.",
+    "up.mako.shaders": "Mako shaders",
+    "up.mako.shadersHint": "Enables visual effects after restarting the game.",
+    "up.mako.shadersCloseGame": "Close the game to prepare visual effects.",
+    "up.mako.shaders.effect": "Effect",
+    "up.mako.shaders.vibrance": "Vibrance",
+    "up.mako.shaders.clarity": "Clarity",
+    "up.mako.shaders.sepia": "Sepia",
+    "up.mako.shaders.monochrome": "Black and white",
     "up.mako.leftover.clear": "Remove the MAKO plugin's setup",
     "up.recipe.blocked": "A compatible recipe is needed to prepare this game",
     "up.phase.dependencies": "Preparing game dependencies",
@@ -15095,6 +15273,8 @@ const en$3 = {
     "params.sub.gameArgs": "Game options",
     // Pills · Common
     "params.pill.mangohud": "MangoHud",
+    "params.duplicateHud": "If you already use the Steam or Panel HUD, MangoHud can show a second one. Changes take effect next launch.",
+    "params.removeMangoHud": "Remove MangoHud from this game",
     "params.pill.mangohud.desc": "Shows FPS, temperature and power draw over the game.",
     "params.pill.gamemode": "GameMode",
     "params.pill.gamemode.desc": "Prioritizes system performance while you play.",
@@ -15212,6 +15392,8 @@ const en$3 = {
     "mandos.inherit": "This game uses the global setup until you change a button.",
     "mandos.remap.reset": "Reset to defaults",
     "mandos.remap.default": "Default",
+    "mandos.desc.selective": "Add shortcuts to the back buttons. If a button already has a Steam Input action, both actions may run.",
+    "mandos.remap.failed": "Couldn’t apply the shortcut. Make sure InputPlumber is installed and try again.",
     "mandos.settings.title": "Controller settings",
     "mandos.settings.note": "To remap the back buttons per game, pick “Steam Input” and set them in Steam.",
     "mandos.targets.buttons": "Buttons",
@@ -15415,6 +15597,8 @@ const en$3 = {
     "fans.suggest.tone.balanced": "Cool and quiet",
     "fans.suggest.tone.cool": "Prioritizes cooling",
     "system.brightness": "Brightness",
+    "system.adaptiveBrightness": "Adaptive brightness",
+    "system.adaptiveBrightness.desc": "Steam adjusts brightness to ambient light. Turn this off to keep your chosen level after restarting.",
     "system.volume": "Volume",
     "system.unavailable": "Not available on this device.",
     "system.on": "on",
@@ -15500,6 +15684,8 @@ const en$3 = {
     "system.battery.capacity": "Capacity",
     "system.battery.limit": "Charge limit",
     "system.battery.limit.desc": "Protects the battery by capping maximum charge.",
+    "system.battery.limit.unconfirmed": "The device didn’t confirm the {percent}% limit. Charging may continue past it.",
+    "system.battery.limit.forget": "Clear saved limit",
     "system.battery.limit.fixed": "Caps charging at {percent}% (set by the firmware).",
     "system.battery.fullOnce.title": "Temporary full charge",
     "system.battery.fullOnce.ready": "Temporarily ignore the {percent}% limit until fully charged or for up to 24 hours.",
@@ -15592,6 +15778,7 @@ const en$3 = {
     "tdp.fwmode.active": "The firmware controls power in this mode, and the fan while Fans is on Auto. Move the slider to go custom.",
     "tdp.fwmode.custom": "Custom mode: set power with the slider.",
     "tdp.boost.title": "Boost",
+    "tdp.boost.gamePeak": "Peak measured this session: {watts} W. Sustained limit at the time: {pl1} W.",
     "tdp.boost.mode.estable": "Stable",
     "tdp.boost.mode.auto": "Auto",
     "tdp.boost.mode.custom": "Custom",
@@ -17955,6 +18142,7 @@ function duoMainState({ doc, surface }) {
     try {
         return {
             documentHidden: doc.hidden,
+            settings: visibility(view, doc.querySelector("[data-pdc-theme-settings]")),
             duoHome: visibility(view, doc.querySelector("[data-pdc-hyb-home]")),
             steamHome: steamHomeVisibility(view, doc),
             nativeHomeMasked: Boolean(doc.querySelector("[data-pdc-hyb-host], [data-pdc-hyb-native-home]")),
@@ -17967,13 +18155,15 @@ function duoMainState({ doc, surface }) {
         return { visibilityUnavailable: true };
     }
 }
-function watchDocuments(docs, mark, inspect, subscribeQam) {
+function watchDocuments(docs, mark, inspect, subscribeQam, recoverMain) {
     const watched = new Map();
     let unsubscribe;
     let inputSeen = false;
+    let mainRetry;
     const rendered = new Set();
     const stop = () => {
         clearTimeout(timer);
+        clearInterval(mainRetry);
         unsubscribe?.();
         for (const { release } of watched.values())
             release();
@@ -18045,6 +18235,16 @@ function watchDocuments(docs, mark, inspect, subscribeQam) {
     };
     try {
         docs.forEach(attach);
+        if (recoverMain && !watched.has("main")) {
+            mainRetry = setInterval(() => {
+                try {
+                    recoverMain().forEach(attach);
+                    if (watched.has("main"))
+                        clearInterval(mainRetry);
+                }
+                catch { /* The Steam window is still being replaced. */ }
+            }, 500);
+        }
         unsubscribe = subscribeQam?.((doc) => attach({ doc, surface: "qam" }));
         if (!watched.size)
             mark("observation_unavailable");
@@ -18073,7 +18273,7 @@ function configureThemeInteractionJournal(getDocuments, record, subscribeQam) {
         const mainState = () => {
             try {
                 const main = getDocuments().find((entry) => entry.surface === "main");
-                return main ? { styles: cssLoaderStyles(main.doc), ...inspect(main) } : {};
+                return main ? { styles: cssLoaderStyles(main.doc), ...inspect(main) } : { windowMissing: true };
             }
             catch {
                 return {};
@@ -18098,7 +18298,7 @@ function configureThemeInteractionJournal(getDocuments, record, subscribeQam) {
             cancel = () => { clearTimeout(settled); stopWatching?.(); };
             try {
                 const docs = getDocuments();
-                stopWatching = watchDocuments(docs, mark, inspect, subscribeQam);
+                stopWatching = watchDocuments(docs, mark, inspect, subscribeQam, theme === "hooandee-duo" ? getDocuments : undefined);
             }
             catch {
                 mark("observation_unavailable");
@@ -22293,6 +22493,7 @@ class ThemesClient {
             sectionHandoff: null,
         });
         const observe = operation.kind === "installing" || operation.kind === "activating" || operation.kind === "deactivating"
+            || (operation.kind === "saving" && operation.themeId === "hooandee-duo")
             ? beginThemeObservation(operation.kind, operation.themeId) : undefined;
         try {
             const recovered = await this.reconcilePendingRecovery();
@@ -22752,7 +22953,7 @@ function toggleCategory(selected, id) {
 function canSubmit(_selected, text) {
     return text.trim().length > 0;
 }
-function displayReportContext(selected, display) {
+function displayReportContext(selected, display, adaptive) {
     if (!selected.includes("display") && !selected.includes("system"))
         return {};
     const api = (display ?? {});
@@ -22761,17 +22962,19 @@ function displayReportContext(selected, display) {
             brightness: {
                 subscribe_available: typeof api.RegisterForBrightnessChanges === "function",
                 set_available: typeof api.SetBrightness === "function",
+                ...(typeof adaptive?.available === "boolean" ? { adaptive_available: adaptive.available } : {}),
+                ...(adaptive?.available && typeof adaptive.enabled === "boolean" ? { adaptive: adaptive.enabled } : {}),
             },
         },
     };
 }
-function buildReportContext(selected, display, launch, qam, kind = "bug", steamOverlay, themeDisplay, themeSurface) {
+function buildReportContext(selected, display, launch, qam, kind = "bug", steamOverlay, themeDisplay, themeSurface, adaptive) {
     const steamPerformance = steamPerformanceDiagnostics();
     return {
         ...(themeDisplay ? { theme_display: themeDisplay } : {}),
         ...(themeSurface ? { theme_surface: themeSurface } : {}),
         ...launch,
-        ...displayReportContext(selected, display),
+        ...displayReportContext(selected, display, adaptive),
         ...(selected.includes("hud") && steamOverlay
             ? { hud: { steam_overlay: steamOverlay } }
             : {}),
@@ -23189,6 +23392,7 @@ const COMMAND = "%command%";
 const SKYRIM_STEAM_APP_ID = "489830";
 const SKSE_WRAPPER = 'bash -c \'exec "${@/SkyrimSELauncher.exe/skse64_loader.exe}"\' --';
 const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_COMMAND = /^(?:\/(?:usr\/)?bin\/)?env$/;
 // From Unifideck's launch options guide: `<id> VAR=value` works, `VAR=value %command% <id>` can lose the variable,
 // and a bare `%command% <id>` does not launch.
 const UNIFIDECK_ID_RE = /^(?:epic|gog|amazon|ubisoft|battlenet|microsoft|gamevault|itch):[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -23307,9 +23511,22 @@ function serialize(p) {
         parts.push(...p.suffix.slice(0, at + 1), ...p.envs.map((e) => envToken(e.name, e.value)), ...p.suffix.slice(at + 1));
         return parts.join(" ");
     }
-    for (const e of p.envs)
-        parts.push(envToken(e.name, e.value));
-    parts.push(...p.wrappers);
+    const assignments = p.envs.map((e) => envToken(e.name, e.value));
+    const env = p.wrappers.findIndex(word => ENV_COMMAND.test(word));
+    if (env >= 0) {
+        // Wrappers can be added or removed before env, but assignments must stay on their original side.
+        const original = tokenize(p.raw).tokens;
+        for (const token of original.slice(0, original.indexOf(p.wrappers[env]))) {
+            const index = assignments.indexOf(token);
+            if (index >= 0)
+                parts.push(...assignments.splice(index, 1));
+        }
+        const at = envAssignmentIndex(p.wrappers, env + 1);
+        parts.push(...p.wrappers.slice(0, at), ...assignments, ...p.wrappers.slice(at));
+    }
+    else {
+        parts.push(...assignments, ...p.wrappers);
+    }
     // Emit the token when anything must run before the game, or the source had it.
     if (p.hasCommand || p.envs.length > 0 || p.wrappers.length > 0)
         parts.push(COMMAND);
@@ -23352,8 +23569,33 @@ function addWrapper(p, token) {
     const at = innerLauncherIndex(others);
     return { ...p, wrappers: [...others.slice(0, at), token, ...others.slice(at)] };
 }
+// env stops parsing options at the first assignment.
+function envAssignmentIndex(words, i) {
+    while (words[i]?.startsWith("-")) {
+        const option = words[i++];
+        if (option === "--")
+            break;
+        if (["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0"].includes(option))
+            i++;
+    }
+    return i;
+}
+function wrapperToken(token, word, previous) {
+    return word === token || (token === "mangohud" && previous === token && word === "--dlsym");
+}
+/** Leave assignments inside launchers such as `env -i` in their original position. */
+function withoutMangoHud(p) {
+    const { tokens } = tokenize(p.raw);
+    const command = tokens.indexOf(COMMAND);
+    const kept = tokens.filter((word, i) => i >= command ||
+        (word !== "MANGOHUD=1" && !wrapperToken("mangohud", word, tokens[i - 1])));
+    if (kept.length === 1 && kept[0] === COMMAND)
+        return "";
+    return kept.join(" ");
+}
 function removeWrapper(p, token) {
-    return { ...p, wrappers: p.wrappers.filter((w) => w !== token) };
+    const wrappers = p.wrappers.filter((w, i, all) => !wrapperToken(token, w, all[i - 1]));
+    return { ...p, wrappers };
 }
 function hasArg(p, flag) {
     return p.suffix.includes(flag);
@@ -23765,6 +24007,12 @@ function ownedTokens(selections, catalog = CATALOG) {
 function buildLaunchOptions(baseline, selections, catalog = CATALOG) {
     if (baseline.malformed)
         return serialize(baseline);
+    if (!baseline.envAfter && !selections.mangohud && (hasWrapper(baseline, "mangohud") || getEnv(baseline, "MANGOHUD") === "1")) {
+        const original = detectSelections(baseline, catalog);
+        if (original.mangohud && catalog.every(({ id }) => id === "mangohud" || selections[id] === original[id])) {
+            return withoutMangoHud(baseline);
+        }
+    }
     let p = baseline;
     for (const pill of catalog) {
         const active = isActive$1(selections[pill.id]);
@@ -24265,10 +24513,11 @@ const DPAD_LEFT$1 = 11;
 function onQamLeftEdge(doc, handler) {
     const onTabColumn = (target) => {
         const element = target;
-        if (!element?.getBoundingClientRect)
+        if (doc.visibilityState !== "visible" || !element?.getBoundingClientRect)
             return false;
         const rect = element.getBoundingClientRect();
-        return rect.left <= TAB_COLUMN_MAX_LEFT_PX && rect.width <= TAB_COLUMN_MAX_WIDTH_PX;
+        return rect.right > 0 && rect.left <= TAB_COLUMN_MAX_LEFT_PX && rect.width > 0
+            && rect.width <= TAB_COLUMN_MAX_WIDTH_PX && rect.height > 0;
     };
     const gamepad = (event) => {
         if (event.detail?.button !== DPAD_LEFT$1 || !onTabColumn(event.target))
@@ -24489,1121 +24738,6 @@ function useGameInFront() {
     return front;
 }
 
-function makoName(engine, version) {
-    const match = /^(\d+)\.(\d+)\.\d+$/.exec(version ?? "");
-    return match && Number(match[1]) === engine ? `Mako ${match[1]}.${match[2]}` : `Mako ${engine}`;
-}
-
-function useOverlayLive(appid, optiscaler) {
-    const [state, setState] = SP_REACT.useState({ live: null, lossless: null });
-    SP_REACT.useEffect(() => {
-        setState({ live: null, lossless: null });
-        if (!appid)
-            return;
-        let alive = true;
-        let timer;
-        let expiry;
-        const read = async () => {
-            expiry = setTimeout(() => { if (alive)
-                setState({ live: null, lossless: null }); }, 5000);
-            const [live, lossless] = await Promise.all([
-                optiscaler ? getUpscalerLive(appid).catch(() => null) : Promise.resolve(null),
-                getLsfgStatus().catch(() => null),
-            ]);
-            clearTimeout(expiry);
-            if (!alive)
-                return;
-            setState({ live: live?.result === "active" || live?.fg_provider_state ? live : null, lossless: lossless?.profiles[appid] ?? null });
-            timer = setTimeout(read, 1500);
-        };
-        void read();
-        return () => { alive = false; clearTimeout(timer); clearTimeout(expiry); };
-    }, [appid, optiscaler]);
-    const [makoSpatial, setMakoSpatial] = SP_REACT.useState(null);
-    const [makoMultiplier, setMakoMultiplier] = SP_REACT.useState(null);
-    const [makoResolutionWarning, setMakoResolutionWarning] = SP_REACT.useState(false);
-    const [makoName$1, setMakoName] = SP_REACT.useState(null);
-    SP_REACT.useEffect(() => {
-        setMakoResolutionWarning(false);
-        setMakoMultiplier(null);
-        setMakoSpatial(null);
-        if (!appid)
-            return;
-        let alive = true;
-        let timer;
-        let expiry;
-        const read = async () => {
-            let expired = false;
-            expiry = setTimeout(() => {
-                expired = true;
-                if (alive) {
-                    setMakoResolutionWarning(false);
-                    setMakoMultiplier(null);
-                    setMakoSpatial(null);
-                }
-            }, 5000);
-            const mako = await getMakoRuntime(appid).catch(() => null);
-            clearTimeout(expiry);
-            if (!alive)
-                return;
-            if (expired) {
-                timer = setTimeout(read, 1500);
-                return;
-            }
-            const spatial = mako?.spatial_resolution;
-            setMakoSpatial(mako?.observed === true && mako.scaling_active === true
-                && mako.spatial_methods?.active_method === "mako"
-                && mako.requested?.scaling_enabled === true && mako.applied?.scaling_enabled === true
-                && !mako.error && !Object.values(mako.pending ?? {}).some(Boolean)
-                && spatial && spatial.render?.length === 2 && spatial.output?.length === 2
-                && [...spatial.render, ...spatial.output].every(value => Number.isInteger(value) && value > 0 && value <= 32768)
-                ? spatial : null);
-            setMakoName(mako?.observed === true ? makoName(mako.engine ?? (mako.applied?.frame_generation_model === "mako-fg" ? 5 : 4), mako.version) : null);
-            const multiplier = mako?.applied?.multiplier;
-            setMakoMultiplier(mako?.observed === true && mako.active === true
-                && mako.role === "frame-generation" && mako.applied?.frame_generation_enabled === true
-                && typeof multiplier === "number" && Number.isFinite(multiplier) && multiplier > 1
-                && !mako.error && !Object.values(mako.pending ?? {}).some(Boolean) ? multiplier : null);
-            setMakoResolutionWarning(mako?.observed === true && mako.scaling_active === false
-                && mako.requested?.scaling_enabled === true && mako.applied?.scaling_enabled === true
-                && mako.scaling_inactive_reason === "gamescope-presentation-target-no-headroom"
-                && !mako.error && !Object.values(mako.pending ?? {}).some(Boolean));
-            timer = setTimeout(read, 1500);
-        };
-        void read();
-        return () => { alive = false; clearTimeout(timer); clearTimeout(expiry); };
-    }, [appid]);
-    return { ...state, makoResolutionWarning, makoMultiplier, makoSpatial, makoName: makoName$1 };
-}
-
-const EMPTY$4 = { on: false, busy: false, failed: false };
-// OptiScaler's counter is a blind toggle that never reports back, so Panel keeps the switch position itself:
-// stored so a Panel or Steam UI reload mid-game keeps it, and kept through brief moments without a running game
-// (resume from sleep, focus changes) instead of falling back to "off" while the counter stays on screen.
-const STORE_KEY = "pdc:upscalers:fpsCounter";
-const GONE_AFTER_MS = 10000;
-let game = null;
-let generation = 0;
-let state$2 = EMPTY$4;
-const listeners$n = new Set();
-// sessionStorage: survives a reload of Steam's UI, gone once Steam restarts (and the game with it).
-function readStore() {
-    try {
-        return window.sessionStorage.getItem(STORE_KEY);
-    }
-    catch {
-        return null;
-    }
-}
-function writeStore(value) {
-    try {
-        if (value)
-            window.sessionStorage.setItem(STORE_KEY, value);
-        else
-            window.sessionStorage.removeItem(STORE_KEY);
-    }
-    catch { /* storage unavailable: the switch simply starts off */ }
-}
-function remembered(appid) {
-    try {
-        const saved = JSON.parse(readStore() ?? "null");
-        return saved?.appid === appid && saved.on === true;
-    }
-    catch {
-        return false;
-    }
-}
-function remember$1() {
-    writeStore(game && state$2.on ? JSON.stringify({ appid: game, on: true }) : "");
-}
-function publish$7(next) {
-    state$2 = next;
-    if (!next.busy)
-        remember$1();
-    for (const listener of listeners$n)
-        listener();
-}
-function syncFpsCounterSession(appid) {
-    if (game === appid)
-        return;
-    game = appid;
-    generation++;
-    publish$7(appid && remembered(appid) ? { on: true, busy: false, failed: false } : EMPTY$4);
-}
-function fpsCounterSnapshot(appid) {
-    return game === appid ? state$2 : EMPTY$4;
-}
-function subscribeFpsCounter(listener) {
-    listeners$n.add(listener);
-    return () => { listeners$n.delete(listener); };
-}
-async function toggleFpsCounter(appid, press) {
-    if (game !== appid)
-        syncFpsCounterSession(appid);
-    if (state$2.busy)
-        return;
-    const session = generation;
-    const on = state$2.on;
-    publish$7({ on, busy: true, failed: false });
-    try {
-        await press();
-        if (session === generation)
-            publish$7({ on: !on, busy: false, failed: false });
-    }
-    catch {
-        if (session === generation)
-            publish$7({ on, busy: false, failed: true });
-    }
-}
-function startFpsCounterSession() {
-    let missingSince = null;
-    const sync = () => {
-        const current = readRunningGame();
-        if (current) {
-            missingSince = null;
-            syncFpsCounterSession(String(current.liveAppid));
-            return;
-        }
-        missingSince ?? (missingSince = Date.now());
-        if (Date.now() - missingSince >= GONE_AFTER_MS)
-            syncFpsCounterSession(null);
-    };
-    sync();
-    const timer = window.setInterval(sync, 2000);
-    return () => {
-        window.clearInterval(timer);
-        // Panel unloading is not the game ending: forget the session here but keep what was stored.
-        game = null;
-        generation++;
-        state$2 = EMPTY$4;
-        for (const listener of listeners$n)
-            listener();
-    };
-}
-
-var builds = [
-	{
-		id: "fsr-4.1.2-dll",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35",
-			"rdna4"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-dll-upscaler",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		}
-	},
-	{
-		id: "fsr-4.1.2-lite-dll",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna2"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-cyboman-dll"
-		},
-		legacy_replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		},
-		models: [
-			{
-				id: "lite",
-				ini: {
-				}
-			}
-		]
-	},
-	{
-		id: "fsr-4.1.2-lite-igpu-dll",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna3"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-igpu-cyboman-dll"
-		},
-		legacy_replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		},
-		models: [
-			{
-				id: "lite",
-				ini: {
-				}
-			}
-		]
-	},
-	{
-		id: "fsr-4.1.2-lite-dgpu-dll",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna3"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-dgpu-cyboman-dll"
-		},
-		legacy_replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		},
-		models: [
-			{
-				id: "lite",
-				ini: {
-				}
-			}
-		]
-	},
-	{
-		id: "fsr-4.1.2-lite-dgpu-lossy-dll",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna3"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-dgpu-lossy-cyboman-dll"
-		},
-		legacy_replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		},
-		models: [
-			{
-				id: "lossy",
-				ini: {
-				}
-			}
-		],
-		note: "Retrained weights: close to AMD's Lite picture, not identical. Never the default."
-	},
-	{
-		id: "fsr-4.1.1-dll",
-		family: "fsr",
-		version: "4.1.1",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna3",
-			"rdna35",
-			"rdna4"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.1-dll-loader",
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.1-dll-upscaler",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.1-dll-framegeneration"
-		}
-	},
-	{
-		id: "fsr-4.1.1-lite-dll",
-		family: "fsr",
-		version: "4.1.1",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.1-lite-exact-dll"
-		},
-		legacy_replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		},
-		models: [
-			{
-				id: "lite",
-				ini: {
-				}
-			}
-		]
-	},
-	{
-		id: "fsr-4.0.2c-dll",
-		family: "fsr",
-		version: "4.0.2c",
-		engine: "dll",
-		way: "fsr",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35"
-		],
-		image: 2,
-		cost: 3,
-		archive: "optiscaler-0.9.4",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.0.2c-int8"
-		},
-		legacy_replace: {
-			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
-			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
-		}
-	},
-	{
-		id: "fsr-4.1.2-beta",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "optiscaler",
-		channel: "beta",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35",
-			"nvidia"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-10-nightly",
-		extra_dir: "OptiScaler",
-		assets: [
-			"amdxcffx64-4.1.1"
-		],
-		ini: {
-			"Upscalers.Dx12Upscaler": "fsr31",
-			"Upscalers.Dx11Upscaler": "fsr31_12",
-			"Upscalers.VulkanUpscaler": "fsr31_12",
-			"FSR.Fsr4GpuSupport": "4"
-		},
-		models: [
-			{
-				id: "lite",
-				ini: {
-					"FSR.Fsr4GpuSupport": "4"
-				}
-			},
-			{
-				id: "full",
-				ini: {
-					"FSR.Fsr4GpuSupport": "2"
-				}
-			}
-		],
-		note: "v10 replaced Fsr4Update/Fsr4ForceEnableInt8 with Fsr4GpuSupport (2 = INT8, 4 = INT8Lite). Lite is the default, as AMD's driver picks for APUs; full INT8 stays one tap away."
-	},
-	{
-		id: "fsr-4.1.1-rdna2",
-		family: "fsr",
-		version: "4.1.1",
-		engine: "optiscaler",
-		gpus: [
-			"rdna2"
-		],
-		image: 3,
-		cost: 3,
-		archive: "optiscaler-10-nightly",
-		extra_dir: "OptiScaler",
-		assets: [
-			"amdxcffx64-4.1.1-valve",
-			"amdxc64-rdna2"
-		],
-		ini: {
-			"Upscalers.Dx12Upscaler": "ffx",
-			"Upscalers.Dx11Upscaler": "ffx_12",
-			"Upscalers.VulkanUpscaler": "ffx_12",
-			"FSR.Fsr4GpuSupport": "2",
-			"FSR.UpscalerIndex": "1",
-			"Plugins.LoadCustomAmdxc64OnRdna2": "true"
-		},
-		note: "Valve's RDNA2 provider pair uses the v10 driver-provider path."
-	},
-	{
-		id: "fsr-4.1.1",
-		family: "fsr",
-		version: "4.1.2",
-		engine: "optiscaler",
-		gpus: [
-			"rdna3",
-			"rdna35",
-			"rdna4"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.5",
-		ini: {
-			"Upscalers.Dx12Upscaler": "fsr31",
-			"Upscalers.Dx11Upscaler": "fsr31_12",
-			"Upscalers.VulkanUpscaler": "fsr31_12",
-			"FSR.Fsr4Update": "true",
-			"FSR.Fsr4ForceEnableInt8": "true"
-		},
-		note: "FSR4 only runs through the FFX 3.1 path; Dx11 and Vulkan reach it via the D3D12 bridge."
-	},
-	{
-		id: "fsr-4.0.2c",
-		family: "fsr",
-		version: "4.0.2c",
-		engine: "optiscaler",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35"
-		],
-		image: 2,
-		cost: 3,
-		archive: "optiscaler-0.9.5",
-		replace: {
-			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.0.2c-int8"
-		},
-		ini: {
-			"Upscalers.Dx12Upscaler": "fsr31",
-			"Upscalers.Dx11Upscaler": "fsr31_12",
-			"Upscalers.VulkanUpscaler": "fsr31_12",
-			"FSR.Fsr4Update": "true"
-		}
-	},
-	{
-		id: "fsr-3.1",
-		family: "fsr",
-		version: "3.1.5",
-		engine: "optiscaler",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35",
-			"rdna4",
-			"intel",
-			"unknown",
-			"nvidia"
-		],
-		image: 1,
-		cost: 1,
-		archive: "optiscaler-0.9.5",
-		ini: {
-			"Upscalers.Dx12Upscaler": "fsr31",
-			"Upscalers.Dx11Upscaler": "fsr31",
-			"Upscalers.VulkanUpscaler": "fsr31",
-			"FSR.Fsr4Update": "false",
-			"FSR.UpscalerIndex": "0"
-		}
-	},
-	{
-		id: "xess",
-		family: "xess",
-		version: "2",
-		engine: "optiscaler",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35",
-			"rdna4",
-			"intel",
-			"unknown",
-			"nvidia"
-		],
-		image: 2,
-		cost: 2,
-		archive: "optiscaler-0.9.5",
-		ini: {
-			"Upscalers.Dx12Upscaler": "xess",
-			"Upscalers.Dx11Upscaler": "xess_12",
-			"Upscalers.VulkanUpscaler": "xess"
-		},
-		note: "Native XeSS on DX11 only runs on Arc; elsewhere it goes through the D3D12 bridge."
-	},
-	{
-		id: "proton-fsr4",
-		family: "proton",
-		version: "FSR 4",
-		engine: "proton",
-		gpus: [
-			"rdna3",
-			"rdna4"
-		],
-		image: 3,
-		cost: 2,
-		archive: "optiscaler-0.9.4",
-		note: "Proton-GE/EM and official Proton swap FSR 3.1 for FSR 4 themselves; the GPU and the game's Proton decide."
-	},
-	{
-		id: "hlx-fsr4",
-		family: "helixsr",
-		version: "FSR 4",
-		engine: "helixsr",
-		way: "fsr",
-		channel: "beta",
-		gpus: [
-			"rdna2",
-			"rdna3",
-			"rdna35",
-			"rdna4",
-			"intel"
-		],
-		image: 3,
-		cost: 2,
-		archive: "helixsr-3.2.0",
-		platform_assets: {
-			windows: [
-				"python-3.14.8-embed-amd64"
-			]
-		}
-	}
-];
-
-function equal(a, b) {
-    return a.length === b.length && a.every((value, i) => value === b[i]);
-}
-/** Takes out the wrappers Panel added wherever they now sit; one the user gave its own options stays theirs. */
-function withoutOwnedWrappers(current, added) {
-    let wrappers = [...current];
-    const customized = [];
-    const missing = [];
-    for (const token of added) {
-        const at = wrappers.indexOf(token);
-        if (at < 0)
-            missing.push(token);
-        else if (wrappers[at + 1]?.startsWith("-"))
-            customized.push(token);
-        else
-            wrappers = [...wrappers.slice(0, at), ...wrappers.slice(at + 1)];
-    }
-    return { wrappers, customized, missing };
-}
-function wrapperFamily(token, appid) {
-    if (appid === SKYRIM_STEAM_APP_ID && token === SKSE_WRAPPER)
-        return token;
-    const parts = token.replace(/^(["'])(.*)\1$/, "$2").split("/");
-    const name = parts[parts.length - 1];
-    return ["mako-run", "mako-launch", "mako-framegen"].includes(name) ? "mako" : name;
-}
-function assign(parsed, name, value) {
-    if (value === null || getEnv(parsed, name) === null)
-        return setEnv(parsed, name, value);
-    return { ...parsed, envs: parsed.envs.map((e) => e.name === name ? { name, value } : e) };
-}
-function validEnv(name, value) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
-        return false;
-    const parsed = parse$2(`${name}=${value} %command%`);
-    return !parsed.malformed && parsed.envs.length === 1 && parsed.envs[0].value === value && !parsed.wrappers.length && !parsed.suffix.length;
-}
-function validWrapper(token, appid) {
-    const parsed = parse$2(`${token} %command%`, appid);
-    return !parsed.malformed && !parsed.envs.length && equal(parsed.wrappers, [token]) && !parsed.suffix.length;
-}
-const GE_OVERLAP_KEYS = ["PROTON_FSR4_UPGRADE", "PROTON_MLFG_UPGRADE"];
-function readableGeLaunch(launch, requested, appid) {
-    const parsed = parse$2(launch, appid);
-    return !parsed.malformed && requested.every((key) => parsed.envs.filter((entry) => entry.name === key).length <= 1
-        && !parsed.wrappers.some((token) => token.includes(`${key}=`)));
-}
-function geUpgradesFor(choice) {
-    const keys = [];
-    if (choice.build.startsWith("fsr-4"))
-        keys.push("PROTON_FSR4_UPGRADE");
-    if (choice.fg === "on" && !choice.build.endsWith("-dll") && !choice.build.startsWith("hlx-") && !choice.build.startsWith("proton-")) {
-        keys.push("PROTON_MLFG_UPGRADE");
-    }
-    return keys;
-}
-function geActive(value) {
-    return value !== null && !/^(?:0|(["'])0?\1)?$/.test(value);
-}
-function geOverlaps(launch, requested, previous, appid) {
-    const parsed = parse$2(launch, appid);
-    return requested.flatMap((name) => {
-        const current = getEnv(parsed, name);
-        const prior = previous?.env.find((entry) => entry.name === name && entry.applied === current);
-        const before = prior ? prior.before : current;
-        return geActive(before) ? [{ name, value: before, owned: !!prior }] : [];
-    });
-}
-function geLaunchOverlay(launch, desired, previous, plan, appid) {
-    if (!readableGeLaunch(launch, plan.requested, appid))
-        return null;
-    const overlaps = geOverlaps(launch, plan.requested, previous, appid);
-    if (overlaps.some(({ name, value, owned }) => plan.expected[name] !== value || (!owned && plan.owned?.includes(name))))
-        return null;
-    const names = overlaps.map(({ name }) => name);
-    return {
-        ...desired,
-        env: { ...desired.env, ...Object.fromEntries(names.map((name) => [name, "0"])) },
-        replaceEnv: [...(desired.replaceEnv ?? []), ...names],
-    };
-}
-/** Receipts persist private ownership intent; they do not prove Steam applied a write. Never include them in diagnostics. */
-function planLaunchOverlay(launch, desired, previous, restoreEnv = [], appid, restoreMissing = false) {
-    let parsed = parse$2(launch, appid);
-    if (parsed.malformed || new Set(parsed.envs.map((e) => e.name)).size !== parsed.envs.length)
-        return null;
-    // Executable replacement needs its environment before %command%. Unifideck places it after the game ID.
-    if (appid === SKYRIM_STEAM_APP_ID && parsed.envAfter && (desired.env?.PDC_LAUNCH_EXE || desired.wrappers?.includes(SKSE_WRAPPER)))
-        return null;
-    if (Object.entries(desired.env ?? {}).some(([name, value]) => !validEnv(name, value)) || (desired.wrappers ?? []).some((token) => !validWrapper(token, appid)))
-        return null;
-    const preserved = { env: [], wrappers: [] };
-    let restoredMissing = 0;
-    if (previous) {
-        if (previous.version !== 1 || previous.env.some((e) => !validEnv(e.name, e.applied) || (e.before !== null && !validEnv(e.name, e.before))))
-            return null;
-        for (const entry of previous.env) {
-            const current = getEnv(parsed, entry.name);
-            if (current === entry.applied)
-                parsed = assign(parsed, entry.name, entry.before);
-            else if (restoreMissing && current === null && entry.before === null && desired.env?.[entry.name] !== undefined)
-                restoredMissing++;
-            else if (!previous.pending || current !== entry.before)
-                preserved.env.push(entry.name);
-        }
-        if (previous.wrappers.added.length) {
-            if (equal(parsed.wrappers, previous.wrappers.applied))
-                parsed = { ...parsed, wrappers: [...previous.wrappers.before] };
-            else {
-                const { wrappers, customized, missing } = withoutOwnedWrappers(parsed.wrappers, previous.wrappers.added);
-                parsed = { ...parsed, wrappers };
-                preserved.wrappers.push(...customized);
-                for (const token of missing) {
-                    if (restoreMissing && desired.wrappers?.some((target) => wrapperFamily(target, appid) === wrapperFamily(token, appid)))
-                        restoredMissing++;
-                    else if (!previous.pending || !equal(wrappers, previous.wrappers.before))
-                        preserved.wrappers.push(token);
-                }
-            }
-        }
-    }
-    const receipt = { version: 1, env: [], wrappers: { before: [...parsed.wrappers], applied: [], added: [] } };
-    for (const entry of restoreEnv) {
-        const { name, before, applied } = entry;
-        if (!validEnv(name, applied) || (before !== null && !validEnv(name, before)))
-            return null;
-        if (preserved.env.includes(name))
-            continue;
-        const current = getEnv(parsed, name);
-        if (current !== before && current !== applied) {
-            preserved.env.push(name);
-            continue;
-        }
-        parsed = assign(parsed, name, applied);
-        receipt.env.push(entry);
-    }
-    for (const [name, applied] of Object.entries(desired.env ?? {})) {
-        if (preserved.env.includes(name))
-            continue;
-        const before = getEnv(parsed, name);
-        if (before === applied)
-            continue;
-        if (before !== null && !desired.replaceEnv?.includes(name)) {
-            preserved.env.push(name);
-            continue;
-        }
-        parsed = assign(parsed, name, applied);
-        receipt.env.push({ name, before, applied });
-    }
-    for (const token of desired.wrappers ?? []) {
-        const existing = parsed.wrappers.find((candidate) => wrapperFamily(candidate, appid) === wrapperFamily(token, appid));
-        if (existing) {
-            if ((appid !== SKYRIM_STEAM_APP_ID || existing !== SKSE_WRAPPER) && !preserved.wrappers.includes(existing))
-                preserved.wrappers.push(existing);
-            continue;
-        }
-        if (preserved.wrappers.some((existing) => wrapperFamily(existing, appid) === wrapperFamily(token, appid)))
-            continue;
-        parsed = addWrapper(parsed, token);
-        receipt.wrappers.added.push(token);
-    }
-    receipt.wrappers.applied = [...parsed.wrappers];
-    const value = serialize(parsed);
-    return { value: value === serialize(parse$2(launch, appid)) ? launch : value, receipt, preserved, restoredMissing };
-}
-
-const RPC_DEADLINE_MS = 5000;
-function withUpscalerRpcDeadline(result) {
-    let timer;
-    const deadline = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("job_status_unavailable")), RPC_DEADLINE_MS);
-    });
-    return Promise.race([result, deadline]).finally(() => clearTimeout(timer));
-}
-
-const writing$1 = new Set();
-async function confirmed(liveAppid, value) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt)
-            await new Promise((resolve) => setTimeout(resolve, 120));
-        if ((await readAppDetails(liveAppid, 400).catch(() => null))?.launch === value)
-            return true;
-    }
-    return false;
-}
-function intentReceipt(previous, next) {
-    const env = new Map(previous?.env.map(entry => [entry.name, entry]) ?? []);
-    for (const entry of next.env)
-        env.set(entry.name, entry);
-    return {
-        ...next,
-        pending: true,
-        env: [...env.values()],
-        wrappers: next.wrappers.added.length ? next.wrappers : previous?.wrappers ?? next.wrappers,
-    };
-}
-async function applyManagedLaunch(appid, liveAppid, owner, desired, options = {}) {
-    let preserved = { env: [], wrappers: [] };
-    let pending = false;
-    const rpc = (result) => options.boundedRpc ? withUpscalerRpcDeadline(result) : result;
-    const finish = (ok, reason, restoredMissing = 0) => {
-        recordUiEvent$1("upscalers", "launch", { appid: liveAppid, owner, reason, preservedEnv: preserved.env.length, preservedWrappers: preserved.wrappers.length, ...(restoredMissing ? { restoredMissing } : {}) }, ok);
-        return { ok, preserved, ...(pending ? { pending: true } : {}) };
-    };
-    if (writing$1.has(appid))
-        return finish(false, "busy");
-    writing$1.add(appid);
-    try {
-        const [details, receipt] = await Promise.all([readAppDetails(liveAppid), rpc(getUpscalerLaunchReceipt(appid, owner))]);
-        pending = !!receipt?.pending;
-        const nonSteam = options.isNonSteam ?? (appid.startsWith("ns:") || liveAppid > 0x7fffffff);
-        const launchAppid = nonSteam ? undefined : appid;
-        const skse = launchAppid === SKYRIM_STEAM_APP_ID && (desired.wrappers?.includes(SKSE_WRAPPER)
-            || receipt?.wrappers.added.includes(SKSE_WRAPPER) || desired.env?.PDC_LAUNCH_EXE
-            || receipt?.env.some(({ name }) => name === "PDC_LAUNCH_EXE"));
-        const requireKnown = options.gePlan || options.rollbackGe || skse || (options.restoreMissing && receipt);
-        if (options.rollbackGe?.launchUnchanged && !options.rollbackGe.prior.length
-            && !receipt?.env.length && !receipt?.wrappers.added.length && !pending)
-            return finish(true, "unchanged");
-        if (!details || (requireKnown && details.launchKnown === false))
-            return finish(false, "unreadable");
-        const transformed = options.transform ? options.transform(details.launch) : details.launch;
-        const overlay = transformed === null ? null : options.gePlan ? geLaunchOverlay(details.launch, desired, receipt, options.gePlan, launchAppid) : desired;
-        const plan = transformed === null || overlay === null ? null : planLaunchOverlay(transformed, overlay, receipt, options.rollbackGe?.prior, launchAppid, options.restoreMissing);
-        if (!plan)
-            return finish(false, "ambiguous");
-        preserved = plan.preserved;
-        const externalEnv = options.rollbackGe
-            ? preserved.env.filter((name) => !GE_OVERLAP_KEYS.some((key) => key === name))
-            : preserved.env;
-        if (options.requireComplete && (externalEnv.length || preserved.wrappers.length))
-            return finish(false, "external_parameters");
-        if (options.gePlan?.requested.some((key) => overlay?.replaceEnv?.includes(key) && preserved.env.includes(key))) {
-            return finish(false, "external_parameters");
-        }
-        const matchesInitial = async () => {
-            const current = await readAppDetails(liveAppid).catch(() => null);
-            return current?.launch === details.launch && (!requireKnown || current.launchKnown !== false);
-        };
-        if (!await matchesInitial())
-            return finish(false, "changed_during_read");
-        await options.beforeApply?.();
-        if (plan.value !== details.launch) {
-            const savedIntent = await rpc(setUpscalerLaunchReceipt(appid, owner, intentReceipt(receipt, plan.receipt))).catch(() => false);
-            if (!savedIntent)
-                return finish(false, "intent_failed");
-            if (!await matchesInitial()) {
-                await rpc(setUpscalerLaunchReceipt(appid, owner, receipt ?? { version: 1, env: [], wrappers: { before: [], applied: [], added: [] } })).catch(() => false);
-                return finish(false, "changed_before_write");
-            }
-            pending = true;
-            if (!writeLaunchOptions(liveAppid, plan.value, nonSteam, true))
-                return finish(false, "write_unconfirmed");
-            if (!await confirmed(liveAppid, plan.value))
-                return finish(false, "unconfirmed");
-        }
-        const saved = await rpc(setUpscalerLaunchReceipt(appid, owner, plan.receipt)).catch(() => false);
-        if (!saved)
-            return finish(false, "receipt_failed");
-        pending = false;
-        return finish(true, "confirmed", plan.restoredMissing);
-    }
-    catch {
-        return finish(false, "unavailable");
-    }
-    finally {
-        writing$1.delete(appid);
-    }
-}
-
-function unquote$2(value) { return value.replace(/^(["'])(.*)\1$/, "$2"); }
-function configuredLaunchTools(launch, appid) {
-    const parsed = parse$2(launch, appid);
-    if (parsed.malformed)
-        return [];
-    const names = new Set();
-    for (const token of parsed.wrappers) {
-        const name = unquote$2(token).split("/").pop() ?? "";
-        if (["mako-run", "mako-launch", "mako-framegen"].includes(name))
-            names.add("Mako");
-        if (["lsfg", "lsfg-vk", "lsfg-run"].includes(name))
-            names.add("Lossless Scaling");
-    }
-    for (const { name, value } of parsed.envs) {
-        if (!unquote$2(value) || unquote$2(value) === "0")
-            continue;
-        if (["LSFGVK_PROFILE", "LSFG_PROCESS"].includes(name))
-            names.add("Lossless Scaling");
-        if (["MAKO_CONFIG", "MAKO_PROFILE"].includes(name))
-            names.add("Mako");
-        if (name === "WINE_FULLSCREEN_FSR")
-            names.add("FSR");
-        if (name === "PROTON_FSR4_UPGRADE")
-            names.add("Proton FSR 4");
-    }
-    return [...names];
-}
-
-const WRAPPERS = ["mako-run", "mako-launch", "mako-framegen"];
-const ENVS = ["MAKO_CONFIG", "MAKO_PROFILE"];
-function isMakoWrapper(token) {
-    return WRAPPERS.includes(token.replace(/^(["'])(.*)\1$/, "$2").split("/").pop() ?? "");
-}
-function makoLaunchOwnership(launch, receipt, steamAppid) {
-    const wrappers = parse$2(launch, steamAppid).wrappers.filter(isMakoWrapper);
-    const added = receipt?.wrappers.added ?? [];
-    const owns = (token) => added.some((entry) => unquote$1(entry) === unquote$1(token));
-    const managed = wrappers.some(owns);
-    const leftover = configuredLaunchTools(launch, steamAppid).includes("Mako") && (!managed || wrappers.some((token) => !owns(token)));
-    return { leftover, clearable: leftover && !managed };
-}
-function hasMakoLeftover(launch, receipt, steamAppid) {
-    return makoLaunchOwnership(launch, receipt, steamAppid).leftover;
-}
-function showMakoLeftover(isMako, hasProfile, leftover, foreignHdr) {
-    return !hasProfile && leftover && (isMako || !!foreignHdr);
-}
-const unquote$1 = (value) => value.replace(/^(["'])(.*)\1$/, "$2");
-/** For Steam shortcuts, the Mako profile carries the numeric launch identity. */
-function adoptedMakoReceipt(launch, appid, desired, steamAppid) {
-    const parsed = parse$2(launch, steamAppid);
-    if (parsed.malformed)
-        return null;
-    const env = parsed.envs.filter((entry) => entry.name.startsWith("MAKO_"));
-    if (new Set(env.map((entry) => entry.name)).size !== env.length)
-        return null;
-    const config = unquote$1(env.find((entry) => entry.name === "MAKO_CONFIG")?.value ?? "");
-    const match = config.match(/^(.+)\/\.config\/panel-de-control\/mako\/([0-9]{1,20})(-panel)?\/conf\.toml$/);
-    if (!match)
-        return null;
-    const [, home, id, slot = ""] = match;
-    if (!home.startsWith("/") || home.split("/").slice(1).some((part) => !part || part === "." || part === ".."))
-        return null;
-    const profile = `pdc-${id}`;
-    const launcher = `${home}/.config/panel-de-control/mako/${id}${slot}/launcher.conf`;
-    if (Object.keys(desired.env ?? {}).length && (!desired.env?.MAKO_CONFIG || !desired.env.MAKO_PROFILE))
-        return null;
-    if (!desired.env?.MAKO_PROFILE && id !== appid)
-        return null;
-    if (desired.env?.MAKO_CONFIG && unquote$1(desired.env.MAKO_CONFIG) !== config ||
-        desired.env?.MAKO_PROFILE && unquote$1(desired.env.MAKO_PROFILE) !== profile ||
-        desired.env?.MAKO_LAUNCH_CONFIG && unquote$1(desired.env.MAKO_LAUNCH_CONFIG) !== launcher)
-        return null;
-    const added = parsed.wrappers.filter(isMakoWrapper);
-    const wrapperPrefix = `${home}/.local/share/panel-de-control/mako/`;
-    const wrapper = added.length === 1 ? unquote$1(added[0]) : "";
-    if (!wrapper.startsWith(wrapperPrefix) || !["4.6.0/bin/mako-launch", "5/bin/mako-launch"].includes(wrapper.slice(wrapperPrefix.length)))
-        return null;
-    if (desired.wrappers?.length && !desired.wrappers.some((expected) => unquote$1(expected) === wrapper))
-        return null;
-    const at = parsed.wrappers.indexOf(added[0]);
-    if (parsed.wrappers[at + 1]?.startsWith("-"))
-        return null;
-    if (unquote$1(env.find((entry) => entry.name === "MAKO_PROFILE")?.value ?? "") !== profile ||
-        !env.every((entry) => entry.name === "MAKO_CONFIG" || entry.name === "MAKO_PROFILE" ||
-            entry.name === "MAKO_LAUNCH_CONFIG" && unquote$1(entry.value) === launcher))
-        return null;
-    return {
-        version: 1,
-        env: env.map((entry) => ({ name: entry.name, before: null, applied: entry.value })),
-        wrappers: { before: parsed.wrappers.filter((token) => token !== added[0]), applied: [...parsed.wrappers], added },
-    };
-}
-/** The launch options without Mako's wrapper, its own flags and its variables; null when there is nothing safe to take out. */
-function withoutMako(launch, steamAppid) {
-    let parsed = parse$2(launch, steamAppid);
-    if (parsed.malformed)
-        return null;
-    const wrappers = [];
-    let dropping = false;
-    for (const token of parsed.wrappers) {
-        if (isMakoWrapper(token)) {
-            dropping = true;
-            continue;
-        }
-        if (dropping && token.startsWith("-"))
-            continue;
-        dropping = false;
-        wrappers.push(token);
-    }
-    parsed = { ...parsed, wrappers };
-    for (const name of ENVS)
-        parsed = setEnv(parsed, name, null);
-    const value = serialize(parsed);
-    return value === serialize(parse$2(launch, steamAppid)) ? null : value;
-}
-async function clearMakoLeftover(appid, liveAppid, isNonSteam) {
-    const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
-    const steamAppid = isNonSteam ? undefined : String(liveAppid);
-    const value = details && makoLaunchOwnership(details.launch, receipt, steamAppid).clearable ? withoutMako(details.launch, steamAppid) : null;
-    let ok = false;
-    if (value !== null && writeLaunchOptions(liveAppid, value, isNonSteam, true)) {
-        // Steam takes a moment to hand the new options back.
-        for (let attempt = 0; attempt < 6 && !ok; attempt++) {
-            if (attempt)
-                await new Promise((resolve) => setTimeout(resolve, 150));
-            ok = (await readAppDetails(liveAppid, 400).catch(() => null))?.launch === value;
-        }
-    }
-    recordUiEvent$1("upscalers", "mako_leftover_clear", { appid: liveAppid }, ok);
-    return ok;
-}
-const NO_LEFTOVER = { leftover: false, clearable: false };
-function useMakoLeftover(appid, liveAppid, isNonSteam) {
-    const [ownership, setOwnership] = SP_REACT.useState(NO_LEFTOVER);
-    const check = SP_REACT.useCallback(async () => {
-        try {
-            const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
-            return details ? makoLaunchOwnership(details.launch, receipt, isNonSteam ? undefined : String(liveAppid)) : NO_LEFTOVER;
-        }
-        catch {
-            return NO_LEFTOVER;
-        }
-    }, [appid, liveAppid, isNonSteam]);
-    SP_REACT.useEffect(() => {
-        let alive = true;
-        const refresh = () => { void check().then((next) => { if (alive)
-            setOwnership(next); }); };
-        setOwnership(NO_LEFTOVER);
-        refresh();
-        window.addEventListener("pdc-mako-changed", refresh);
-        return () => { alive = false; window.removeEventListener("pdc-mako-changed", refresh); };
-    }, [check]);
-    const clear = SP_REACT.useCallback(async () => {
-        const ok = await clearMakoLeftover(appid, liveAppid, isNonSteam);
-        setOwnership(await check());
-        window.dispatchEvent(new Event("pdc-mako-changed"));
-        if (!ok)
-            throw new Error("launch_failed");
-    }, [check, appid, liveAppid, isNonSteam]);
-    return { ...ownership, clear };
-}
-
-const writing = new Set();
-const EMPTY_RECEIPT = { version: 1, env: [], wrappers: { before: [], applied: [], added: [] } };
-/** A receipt that claims options none of which are in the launch options any more. */
-function staleReceipt(launch, receipt, steamAppid) {
-    if (receipt.pending || (!receipt.env.length && !receipt.wrappers.added.length))
-        return false;
-    const parsed = parse$2(launch, steamAppid);
-    if (parsed.malformed)
-        return false;
-    return receipt.env.every((entry) => getEnv(parsed, entry.name) === null) && receipt.wrappers.added.every((token) => !parsed.wrappers.includes(token));
-}
-const token = (value) => /^[A-Za-z0-9_./:-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
-async function adoptOwnMako(appid, liveAppid, desired, previousLaunch, steamAppid) {
-    const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
-    if (!details)
-        return;
-    const plan = planLaunchOverlay(details.launch, desired, receipt, [], steamAppid);
-    if (!plan || (receipt && !plan.preserved.env.length && !plan.preserved.wrappers.length))
-        return;
-    if (!plan.preserved.env.every((name) => name.startsWith("MAKO_")) || !plan.preserved.wrappers.every(isMakoWrapper))
-        return;
-    const adopted = adoptedMakoReceipt(details.launch, appid, previousLaunch ?? { env: desired.env }, steamAppid);
-    if (!adopted)
-        return;
-    const ok = await setUpscalerLaunchReceipt(appid, "mako", adopted).catch(() => false);
-    recordUiEvent$1("upscalers", "mako_adopt", { appid: liveAppid, env: adopted.env.length, hadReceipt: !!receipt }, ok);
-}
-function launchOverlay({ env, wrappers }) {
-    return {
-        env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, token(value)])),
-        wrappers: wrappers.map(token),
-    };
-}
-/** `reclaim`: the user asked for Mako here, so options that vanished from the launch options go back in. */
-async function saveMakoProfile(appid, liveAppid, config, isNonSteam = false, reclaim = false, restoreMissing = false) {
-    if (writing.has(appid))
-        throw new Error("mako_busy");
-    writing.add(appid);
-    const steamAppid = isNonSteam ? undefined : String(liveAppid);
-    try {
-        const status = await getMakoStatus(appid);
-        const previous = status?.profiles[appid] ?? null;
-        let dropped = null;
-        if (config) {
-            const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
-            if (!details && !previous)
-                throw new Error("launch_failed");
-            if (details && !previous && hasMakoLeftover(details.launch, receipt, steamAppid))
-                throw new Error("mako_foreign");
-            // Panel's Mako options left the launch options outside Panel (by hand, or Steam reset them): the old receipt
-            // would read that as the user's wish and refuse to put them back, even though they are saving Mako again.
-            if (details && details.launchKnown !== false && receipt && (reclaim || !previous) && staleReceipt(details.launch, receipt, steamAppid)) {
-                await setUpscalerLaunchReceipt(appid, "mako", EMPTY_RECEIPT);
-                dropped = receipt;
-            }
-        }
-        const patch = config?.scaling_enabled && !previous ? { enabled: false, ...config } : config;
-        const result = await setMakoGame(appid, patch);
-        let pending = false;
-        try {
-            const desired = launchOverlay(result);
-            if (previous || result.previous_launch) {
-                const expected = result.previous_launch ? launchOverlay(result.previous_launch) : undefined;
-                await adoptOwnMako(appid, liveAppid, desired, expected, steamAppid);
-            }
-            const applied = await applyManagedLaunch(appid, liveAppid, "mako", desired, {
-                isNonSteam, requireComplete: result.profile !== null, restoreMissing: restoreMissing && config !== null && result.profile !== null,
-            });
-            pending = !!applied.pending;
-            if (!applied.ok)
-                throw new Error("launch_failed");
-        }
-        catch (error) {
-            if (!pending || config === null || result.profile === null || (config.enabled === false && !previous?.scaling_enabled)) {
-                await setMakoGame(appid, previous);
-                if (dropped)
-                    await setUpscalerLaunchReceipt(appid, "mako", dropped).catch(() => false);
-            }
-            throw error;
-        }
-        return result.profile;
-    }
-    finally {
-        writing.delete(appid);
-        window.dispatchEvent(new Event("pdc-mako-changed"));
-    }
-}
-
 var notices = {
 	"230410": {
 	linux: "up.notice.warframeDx12"
@@ -25631,6 +24765,8 @@ function restoredChoice(build, options, builds, preferred) {
  *  flagged: a version made for another AMD generation is only hidden when this GPU already has its own variant of
  *  the same version. Off AMD every version shows, flagged when Panel doesn't expect it to run. */
 function offered(build, builds, gpu) {
+    if (build.id === "fsr-4.1.2-fp8" && !build.supported)
+        return { show: false, warn: false };
     if (build.supported)
         return { show: true, warn: false };
     if (!gpu.startsWith("rdna"))
@@ -25659,6 +24795,8 @@ function badgeLabel(build, model, fallback, configuredVersion = build?.version) 
         return { full: fallback, short: fallback };
     if (build.family === "proton")
         return { full: build.version, short: build.version };
+    if (build.family === "dittosr")
+        return { full: `DittoSR ${build.version}`, short: "DittoSR" };
     const family = build.family === "xess" ? "XeSS" : build.family === "helixsr" ? "HLX" : "FSR";
     const lite = build.models?.includes("lossy") ? " Lossy" : build.models?.includes("lite") && model !== "full" ? " Lite" : "";
     const major = configuredVersion.split(".")[0];
@@ -25671,9 +24809,11 @@ function fallbackLine(fallback, t) {
         : t("up.fallback.lineNone", { from: fallback.requested });
 }
 function buildLabel(build) {
-    const name = build.family === "xess" ? `XeSS ${build.version}`
-        : build.family === "helixsr" ? `HLX ${build.version}`
-            : build.family === "proton" ? `${build.version} (Proton)` : `FSR ${build.version}${stableInt8Suffix(build, build.version)}`;
+    const name = ["fsr-4.1.2-fp8", "fsr-4.1.2-dll", "fsr-4.1.1-dll"].includes(build.id ?? "") ? `FSR ${build.version} FP8`
+        : build.family === "xess" ? `XeSS ${build.version}`
+            : build.family === "helixsr" ? `HLX ${build.version}`
+                : build.family === "dittosr" ? `DittoSR ${build.version}`
+                    : build.family === "proton" ? `${build.version} (Proton)` : `FSR ${build.version}${stableInt8Suffix(build, build.version)}`;
     return build.channel === "beta" ? `${name} Beta` : name;
 }
 function supportsDllTargets(build, targets) {
@@ -25908,6 +25048,1308 @@ function fgOffer(routes, inputs, gpu, lossless, installedRoute = null, xemfgAvai
     return { own, options };
 }
 
+const RPC_DEADLINE_MS = 5000;
+function withUpscalerRpcDeadline(result) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("job_status_unavailable")), RPC_DEADLINE_MS);
+    });
+    return Promise.race([result, deadline]).finally(() => clearTimeout(timer));
+}
+
+function equal(a, b) {
+    return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+/** Takes out the wrappers Panel added wherever they now sit; one the user gave its own options stays theirs. */
+function withoutOwnedWrappers(current, added) {
+    let wrappers = [...current];
+    const customized = [];
+    const missing = [];
+    for (const token of added) {
+        const at = wrappers.indexOf(token);
+        if (at < 0)
+            missing.push(token);
+        else if (wrappers[at + 1]?.startsWith("-"))
+            customized.push(token);
+        else
+            wrappers = [...wrappers.slice(0, at), ...wrappers.slice(at + 1)];
+    }
+    return { wrappers, customized, missing };
+}
+function wrapperFamily(token, appid) {
+    if (appid === SKYRIM_STEAM_APP_ID && token === SKSE_WRAPPER)
+        return token;
+    const parts = token.replace(/^(["'])(.*)\1$/, "$2").split("/");
+    const name = parts[parts.length - 1];
+    return ["mako-run", "mako-launch", "mako-framegen"].includes(name) ? "mako" : name;
+}
+function assign(parsed, name, value) {
+    if (value === null || getEnv(parsed, name) === null)
+        return setEnv(parsed, name, value);
+    return { ...parsed, envs: parsed.envs.map((e) => e.name === name ? { name, value } : e) };
+}
+function validEnv(name, value) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+        return false;
+    const parsed = parse$2(`${name}=${value} %command%`);
+    return !parsed.malformed && parsed.envs.length === 1 && parsed.envs[0].value === value && !parsed.wrappers.length && !parsed.suffix.length;
+}
+function validWrapper(token, appid) {
+    const parsed = parse$2(`${token} %command%`, appid);
+    return !parsed.malformed && !parsed.envs.length && equal(parsed.wrappers, [token]) && !parsed.suffix.length;
+}
+const GE_OVERLAP_KEYS = ["PROTON_FSR4_UPGRADE", "PROTON_MLFG_UPGRADE"];
+function readableGeLaunch(launch, requested, appid) {
+    const parsed = parse$2(launch, appid);
+    return !parsed.malformed && requested.every((key) => parsed.envs.filter((entry) => entry.name === key).length <= 1
+        && !parsed.wrappers.some((token) => token.includes(`${key}=`)));
+}
+function geUpgradesFor(choice) {
+    const keys = [];
+    if (choice.build.startsWith("fsr-4"))
+        keys.push("PROTON_FSR4_UPGRADE");
+    if (choice.fg === "on" && !choice.build.endsWith("-dll") && !choice.build.startsWith("hlx-") && !choice.build.startsWith("proton-")) {
+        keys.push("PROTON_MLFG_UPGRADE");
+    }
+    return keys;
+}
+function geActive(value) {
+    return value !== null && !/^(?:0|(["'])0?\1)?$/.test(value);
+}
+function geOverlaps(launch, requested, previous, appid) {
+    const parsed = parse$2(launch, appid);
+    return requested.flatMap((name) => {
+        const current = getEnv(parsed, name);
+        const prior = previous?.env.find((entry) => entry.name === name && entry.applied === current);
+        const before = prior ? prior.before : current;
+        return geActive(before) ? [{ name, value: before, owned: !!prior }] : [];
+    });
+}
+function geLaunchOverlay(launch, desired, previous, plan, appid) {
+    if (!readableGeLaunch(launch, plan.requested, appid))
+        return null;
+    const overlaps = geOverlaps(launch, plan.requested, previous, appid);
+    if (overlaps.some(({ name, value, owned }) => plan.expected[name] !== value || (!owned && plan.owned?.includes(name))))
+        return null;
+    const names = overlaps.map(({ name }) => name);
+    return {
+        ...desired,
+        env: { ...desired.env, ...Object.fromEntries(names.map((name) => [name, "0"])) },
+        replaceEnv: [...(desired.replaceEnv ?? []), ...names],
+    };
+}
+/** Receipts persist private ownership intent; they do not prove Steam applied a write. Never include them in diagnostics. */
+function planLaunchOverlay(launch, desired, previous, restoreEnv = [], appid, restoreMissing = false) {
+    let parsed = parse$2(launch, appid);
+    if (parsed.malformed || new Set(parsed.envs.map((e) => e.name)).size !== parsed.envs.length)
+        return null;
+    // Executable replacement needs its environment before %command%. Unifideck places it after the game ID.
+    if (appid === SKYRIM_STEAM_APP_ID && parsed.envAfter && (desired.env?.PDC_LAUNCH_EXE || desired.wrappers?.includes(SKSE_WRAPPER)))
+        return null;
+    if (Object.entries(desired.env ?? {}).some(([name, value]) => !validEnv(name, value)) || (desired.wrappers ?? []).some((token) => !validWrapper(token, appid)))
+        return null;
+    const preserved = { env: [], wrappers: [] };
+    let restoredMissing = 0;
+    if (previous) {
+        if (previous.version !== 1 || previous.env.some((e) => !validEnv(e.name, e.applied) || (e.before !== null && !validEnv(e.name, e.before))))
+            return null;
+        for (const entry of previous.env) {
+            const current = getEnv(parsed, entry.name);
+            if (current === entry.applied)
+                parsed = assign(parsed, entry.name, entry.before);
+            else if (restoreMissing && current === null && entry.before === null && desired.env?.[entry.name] !== undefined)
+                restoredMissing++;
+            else if (!previous.pending || current !== entry.before)
+                preserved.env.push(entry.name);
+        }
+        if (previous.wrappers.added.length) {
+            if (equal(parsed.wrappers, previous.wrappers.applied))
+                parsed = { ...parsed, wrappers: [...previous.wrappers.before] };
+            else {
+                const { wrappers, customized, missing } = withoutOwnedWrappers(parsed.wrappers, previous.wrappers.added);
+                parsed = { ...parsed, wrappers };
+                preserved.wrappers.push(...customized);
+                for (const token of missing) {
+                    if (restoreMissing && desired.wrappers?.some((target) => wrapperFamily(target, appid) === wrapperFamily(token, appid)))
+                        restoredMissing++;
+                    else if (!previous.pending || !equal(wrappers, previous.wrappers.before))
+                        preserved.wrappers.push(token);
+                }
+            }
+        }
+    }
+    const receipt = { version: 1, env: [], wrappers: { before: [...parsed.wrappers], applied: [], added: [] } };
+    for (const entry of restoreEnv) {
+        const { name, before, applied } = entry;
+        if (!validEnv(name, applied) || (before !== null && !validEnv(name, before)))
+            return null;
+        if (preserved.env.includes(name))
+            continue;
+        const current = getEnv(parsed, name);
+        if (current !== before && current !== applied) {
+            preserved.env.push(name);
+            continue;
+        }
+        parsed = assign(parsed, name, applied);
+        receipt.env.push(entry);
+    }
+    for (const [name, applied] of Object.entries(desired.env ?? {})) {
+        if (preserved.env.includes(name))
+            continue;
+        const before = getEnv(parsed, name);
+        if (before === applied)
+            continue;
+        if (before !== null && !desired.replaceEnv?.includes(name)) {
+            preserved.env.push(name);
+            continue;
+        }
+        parsed = assign(parsed, name, applied);
+        receipt.env.push({ name, before, applied });
+    }
+    for (const token of desired.wrappers ?? []) {
+        const existing = parsed.wrappers.find((candidate) => wrapperFamily(candidate, appid) === wrapperFamily(token, appid));
+        if (existing) {
+            if ((appid !== SKYRIM_STEAM_APP_ID || existing !== SKSE_WRAPPER) && !preserved.wrappers.includes(existing))
+                preserved.wrappers.push(existing);
+            continue;
+        }
+        if (preserved.wrappers.some((existing) => wrapperFamily(existing, appid) === wrapperFamily(token, appid)))
+            continue;
+        parsed = addWrapper(parsed, token);
+        receipt.wrappers.added.push(token);
+    }
+    receipt.wrappers.applied = [...parsed.wrappers];
+    const value = serialize(parsed);
+    return { value: value === serialize(parse$2(launch, appid)) ? launch : value, receipt, preserved, restoredMissing };
+}
+
+const writing$1 = new Set();
+async function confirmed(liveAppid, value) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt)
+            await new Promise((resolve) => setTimeout(resolve, 120));
+        const details = await readAppDetails(liveAppid, 400, false).catch(() => null);
+        if (details?.launch === value && details.launchKnown !== false)
+            return true;
+    }
+    return false;
+}
+function intentReceipt(previous, next) {
+    const env = new Map(previous?.env.map(entry => [entry.name, entry]) ?? []);
+    for (const entry of next.env)
+        env.set(entry.name, entry);
+    return {
+        ...next,
+        ...(previous?.recipe && !next.recipe ? { recipe: previous.recipe } : {}),
+        pending: true,
+        env: [...env.values()],
+        wrappers: next.wrappers.added.length ? next.wrappers : previous?.wrappers ?? next.wrappers,
+    };
+}
+function recipePlan(launch, desired, previous) {
+    const parsed = parse$2(launch);
+    if (parsed.malformed || parsed.envAfter)
+        return null;
+    const flags = parsed.suffix.map(token => token.replace(/^(['"])(.*)\1$/, "$2").toLowerCase());
+    if (desired?.args?.includes("-dx12") && flags.some(flag => ["-dx11", "-d3d11", "-vulkan"].includes(flag)))
+        return null;
+    const removed = previous?.args.filter(arg => parsed.suffix.filter(token => token === arg).length === 1);
+    const args = desired?.args?.filter(arg => removed?.includes(arg) || !flags.includes(arg));
+    const next = launchAfterJob(launch, desired
+        ? { ...desired, args, removed_args: removed, removed_overrides: previous?.overrides }
+        : { ...previous, args: removed }, desired ? "install" : "uninstall");
+    if (!next)
+        return null;
+    const plan = planLaunchOverlay(next.value, {});
+    if (!plan)
+        return null;
+    const command = previous?.command ?? parsed.hasCommand;
+    if (desired)
+        plan.receipt.recipe = { args: next.added, overrides: next.addedOverrides, command };
+    else if (!command)
+        plan.value = serialize({ ...parse$2(plan.value), hasCommand: false });
+    else if (!plan.value && parsed.hasCommand)
+        plan.value = "%command%";
+    return plan;
+}
+async function applyManagedLaunch(appid, liveAppid, owner, desired, options = {}) {
+    let preserved = { env: [], wrappers: [] };
+    let pending = false;
+    const rpc = (result) => options.boundedRpc ? withUpscalerRpcDeadline(result) : result;
+    const finish = (ok, reason, restoredMissing = 0) => {
+        recordUiEvent$1("upscalers", "launch", { appid: liveAppid, owner, reason, preservedEnv: preserved.env.length, preservedWrappers: preserved.wrappers.length, ...(restoredMissing ? { restoredMissing } : {}) }, ok);
+        return { ok, preserved, ...(pending ? { pending: true } : {}) };
+    };
+    if (writing$1.has(appid))
+        return finish(false, "busy");
+    writing$1.add(appid);
+    try {
+        const [details, receipt] = await Promise.all([readAppDetails(liveAppid, 1200, false), rpc(getUpscalerLaunchReceipt(appid, owner))]);
+        pending = !!receipt?.pending;
+        if (owner === "eclipse" && !pending && !!receipt?.recipe === !!options.recipe)
+            return finish(true, "unchanged");
+        const nonSteam = options.isNonSteam ?? (appid.startsWith("ns:") || liveAppid > 0x7fffffff);
+        const launchAppid = nonSteam ? undefined : appid;
+        if (options.rollbackGe?.launchUnchanged && !options.rollbackGe.prior.length
+            && !receipt?.env.length && !receipt?.wrappers.added.length && !pending)
+            return finish(true, "unchanged");
+        if (!details || details.launchKnown === false)
+            return finish(false, "unreadable");
+        const transformed = options.transform ? options.transform(details.launch) : details.launch;
+        const overlay = transformed === null ? null : options.gePlan ? geLaunchOverlay(details.launch, desired, receipt, options.gePlan, launchAppid) : desired;
+        const plan = owner === "eclipse" ? recipePlan(details.launch, options.recipe ?? null, receipt?.recipe)
+            : transformed === null || overlay === null ? null : planLaunchOverlay(transformed, overlay, receipt, options.rollbackGe?.prior, launchAppid, options.restoreMissing);
+        if (!plan)
+            return finish(false, "ambiguous");
+        preserved = plan.preserved;
+        const externalEnv = options.rollbackGe
+            ? preserved.env.filter((name) => !GE_OVERLAP_KEYS.some((key) => key === name))
+            : preserved.env;
+        if (options.requireComplete && (externalEnv.length || preserved.wrappers.length))
+            return finish(false, "external_parameters");
+        if (options.gePlan?.requested.some((key) => overlay?.replaceEnv?.includes(key) && preserved.env.includes(key))) {
+            return finish(false, "external_parameters");
+        }
+        const matchesInitial = async () => {
+            const current = await readAppDetails(liveAppid, 1200, false).catch(() => null);
+            return current?.launch === details.launch && current.launchKnown !== false;
+        };
+        if (!await matchesInitial())
+            return finish(false, "changed_during_read");
+        await options.beforeApply?.();
+        if (plan.value !== details.launch) {
+            const savedIntent = await rpc(setUpscalerLaunchReceipt(appid, owner, intentReceipt(receipt, plan.receipt))).catch(() => false);
+            if (!savedIntent)
+                return finish(false, "intent_failed");
+            if (!await matchesInitial()) {
+                await rpc(setUpscalerLaunchReceipt(appid, owner, receipt ?? { version: 1, env: [], wrappers: { before: [], applied: [], added: [] } })).catch(() => false);
+                return finish(false, "changed_before_write");
+            }
+            pending = true;
+            if (!writeLaunchOptions(liveAppid, plan.value, nonSteam, true))
+                return finish(false, "write_unconfirmed");
+            if (!await confirmed(liveAppid, plan.value))
+                return finish(false, "unconfirmed");
+        }
+        const saved = await rpc(setUpscalerLaunchReceipt(appid, owner, plan.receipt)).catch(() => false);
+        if (!saved)
+            return finish(false, "receipt_failed");
+        pending = false;
+        return finish(true, "confirmed", plan.restoredMissing);
+    }
+    catch {
+        return finish(false, "unavailable");
+    }
+    finally {
+        writing$1.delete(appid);
+    }
+}
+
+const recipes = new Map([
+    ["12210", { name: "DLSS-IV 1.3.0 + FusionFix 5.1.2", overrides: ["dinput8=n,b", "d3d9=n,b"], args: [] }],
+    ["1790600", { name: "DBSZ Upscaler 1.4.0", overrides: ["dxgi=n,b"], args: ["-dx12"] }],
+]);
+const standaloneName = (appid) => recipes.get(appid)?.name ?? null;
+const changing = new Set();
+const recovering = new Map();
+async function sync$1(appid, active) {
+    const recipe = recipes.get(appid);
+    if (!recipe)
+        return;
+    const result = await applyManagedLaunch(appid, Number(appid), "eclipse", {}, { recipe: active ? recipe : null });
+    if (!result.ok)
+        throw new Error("mod_launch_conflict");
+}
+async function recoverEclipse(appid, state) {
+    if (!recipes.has(appid) || state === "changed" || changing.has(appid))
+        return;
+    const pending = recovering.get(appid);
+    if (pending)
+        return pending;
+    const recovery = sync$1(appid, state === "active").finally(() => recovering.delete(appid));
+    recovering.set(appid, recovery);
+    return recovery;
+}
+async function changeEclipse(appid, path) {
+    if (changing.has(appid))
+        throw new Error("busy");
+    changing.add(appid);
+    try {
+        await recovering.get(appid)?.catch(() => undefined);
+        const detail = await setEclipseMod(appid, path);
+        await sync$1(appid, path !== null).catch(async (error) => {
+            if (path !== null) {
+                await setEclipseMod(appid, null);
+                await sync$1(appid, false);
+            }
+            throw error;
+        });
+        return detail;
+    }
+    finally {
+        changing.delete(appid);
+    }
+}
+
+function makoName(engine, version) {
+    const match = /^(\d+)\.(\d+)\.\d+$/.exec(version ?? "");
+    return match && Number(match[1]) === engine ? `Mako ${match[1]}.${match[2]}` : `Mako ${engine}`;
+}
+
+function useOverlayLive(appid, optiscaler) {
+    const [state, setState] = SP_REACT.useState({ live: null, lossless: null });
+    SP_REACT.useEffect(() => {
+        setState({ live: null, lossless: null });
+        if (!appid)
+            return;
+        let alive = true;
+        let timer;
+        let expiry;
+        const read = async () => {
+            expiry = setTimeout(() => { if (alive)
+                setState({ live: null, lossless: null }); }, 5000);
+            const [live, lossless] = await Promise.all([
+                optiscaler ? getUpscalerLive(appid).catch(() => null) : Promise.resolve(null),
+                getLsfgStatus().catch(() => null),
+            ]);
+            clearTimeout(expiry);
+            if (!alive)
+                return;
+            setState({ live: live?.result === "active" || live?.fg_provider_state ? live : null, lossless: lossless?.profiles[appid] ?? null });
+            timer = setTimeout(read, 1500);
+        };
+        void read();
+        return () => { alive = false; clearTimeout(timer); clearTimeout(expiry); };
+    }, [appid, optiscaler]);
+    const [makoSpatial, setMakoSpatial] = SP_REACT.useState(null);
+    const [makoMultiplier, setMakoMultiplier] = SP_REACT.useState(null);
+    const [makoResolutionWarning, setMakoResolutionWarning] = SP_REACT.useState(false);
+    const [makoName$1, setMakoName] = SP_REACT.useState(null);
+    SP_REACT.useEffect(() => {
+        setMakoResolutionWarning(false);
+        setMakoMultiplier(null);
+        setMakoSpatial(null);
+        if (!appid)
+            return;
+        let alive = true;
+        let timer;
+        let expiry;
+        const read = async () => {
+            let expired = false;
+            expiry = setTimeout(() => {
+                expired = true;
+                if (alive) {
+                    setMakoResolutionWarning(false);
+                    setMakoMultiplier(null);
+                    setMakoSpatial(null);
+                }
+            }, 5000);
+            const mako = await getMakoRuntime(appid).catch(() => null);
+            clearTimeout(expiry);
+            if (!alive)
+                return;
+            if (expired) {
+                timer = setTimeout(read, 1500);
+                return;
+            }
+            const spatial = mako?.spatial_resolution;
+            setMakoSpatial(mako?.observed === true && mako.scaling_active === true
+                && mako.spatial_methods?.active_method === "mako"
+                && mako.requested?.scaling_enabled === true && mako.applied?.scaling_enabled === true
+                && !mako.error && !Object.values(mako.pending ?? {}).some(Boolean)
+                && spatial && spatial.render?.length === 2 && spatial.output?.length === 2
+                && [...spatial.render, ...spatial.output].every(value => Number.isInteger(value) && value > 0 && value <= 32768)
+                ? spatial : null);
+            setMakoName(mako?.observed === true ? makoName(mako.engine ?? (mako.applied?.frame_generation_model === "mako-fg" ? 5 : 4), mako.version) : null);
+            const multiplier = mako?.applied?.multiplier;
+            setMakoMultiplier(mako?.observed === true && mako.active === true
+                && mako.role === "frame-generation" && mako.applied?.frame_generation_enabled === true
+                && typeof multiplier === "number" && Number.isFinite(multiplier) && multiplier > 1
+                && !mako.error && !Object.values(mako.pending ?? {}).some(Boolean) ? multiplier : null);
+            setMakoResolutionWarning(mako?.observed === true && mako.scaling_active === false
+                && mako.requested?.scaling_enabled === true && mako.applied?.scaling_enabled === true
+                && mako.scaling_inactive_reason === "gamescope-presentation-target-no-headroom"
+                && !mako.error && !Object.values(mako.pending ?? {}).some(Boolean));
+            timer = setTimeout(read, 1500);
+        };
+        void read();
+        return () => { alive = false; clearTimeout(timer); clearTimeout(expiry); };
+    }, [appid]);
+    return { ...state, makoResolutionWarning, makoMultiplier, makoSpatial, makoName: makoName$1 };
+}
+
+const EMPTY$4 = { on: false, busy: false, failed: false };
+// OptiScaler's counter is a blind toggle that never reports back, so Panel keeps the switch position itself:
+// stored so a Panel or Steam UI reload mid-game keeps it, and kept through brief moments without a running game
+// (resume from sleep, focus changes) instead of falling back to "off" while the counter stays on screen.
+const STORE_KEY = "pdc:upscalers:fpsCounter";
+const GONE_AFTER_MS = 10000;
+let game = null;
+let generation$1 = 0;
+let state$2 = EMPTY$4;
+const listeners$n = new Set();
+// sessionStorage: survives a reload of Steam's UI, gone once Steam restarts (and the game with it).
+function readStore() {
+    try {
+        return window.sessionStorage.getItem(STORE_KEY);
+    }
+    catch {
+        return null;
+    }
+}
+function writeStore(value) {
+    try {
+        if (value)
+            window.sessionStorage.setItem(STORE_KEY, value);
+        else
+            window.sessionStorage.removeItem(STORE_KEY);
+    }
+    catch { /* storage unavailable: the switch simply starts off */ }
+}
+function remembered(appid) {
+    try {
+        const saved = JSON.parse(readStore() ?? "null");
+        return saved?.appid === appid && saved.on === true;
+    }
+    catch {
+        return false;
+    }
+}
+function remember$1() {
+    writeStore(game && state$2.on ? JSON.stringify({ appid: game, on: true }) : "");
+}
+function publish$7(next) {
+    state$2 = next;
+    if (!next.busy)
+        remember$1();
+    for (const listener of listeners$n)
+        listener();
+}
+function syncFpsCounterSession(appid) {
+    if (game === appid)
+        return;
+    game = appid;
+    generation$1++;
+    publish$7(appid && remembered(appid) ? { on: true, busy: false, failed: false } : EMPTY$4);
+}
+function fpsCounterSnapshot(appid) {
+    return game === appid ? state$2 : EMPTY$4;
+}
+function subscribeFpsCounter(listener) {
+    listeners$n.add(listener);
+    return () => { listeners$n.delete(listener); };
+}
+async function toggleFpsCounter(appid, press) {
+    if (game !== appid)
+        syncFpsCounterSession(appid);
+    if (state$2.busy)
+        return;
+    const session = generation$1;
+    const on = state$2.on;
+    publish$7({ on, busy: true, failed: false });
+    try {
+        await press();
+        if (session === generation$1)
+            publish$7({ on: !on, busy: false, failed: false });
+    }
+    catch {
+        if (session === generation$1)
+            publish$7({ on, busy: false, failed: true });
+    }
+}
+function startFpsCounterSession() {
+    let missingSince = null;
+    const sync = () => {
+        const current = readRunningGame();
+        if (current) {
+            missingSince = null;
+            syncFpsCounterSession(String(current.liveAppid));
+            return;
+        }
+        missingSince ?? (missingSince = Date.now());
+        if (Date.now() - missingSince >= GONE_AFTER_MS)
+            syncFpsCounterSession(null);
+    };
+    sync();
+    const timer = window.setInterval(sync, 2000);
+    return () => {
+        window.clearInterval(timer);
+        // Panel unloading is not the game ending: forget the session here but keep what was stored.
+        game = null;
+        generation$1++;
+        state$2 = EMPTY$4;
+        for (const listener of listeners$n)
+            listener();
+    };
+}
+
+var builds = [
+	{
+		id: "fsr-4.1.2-dll",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35",
+			"rdna4"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-dll-upscaler",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		}
+	},
+	{
+		id: "fsr-4.1.2-lite-dll",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna2"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-cyboman-dll"
+		},
+		legacy_replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		},
+		models: [
+			{
+				id: "lite",
+				ini: {
+				}
+			}
+		]
+	},
+	{
+		id: "fsr-4.1.2-lite-igpu-dll",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna3"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-igpu-cyboman-dll"
+		},
+		legacy_replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		},
+		models: [
+			{
+				id: "lite",
+				ini: {
+				}
+			}
+		]
+	},
+	{
+		id: "fsr-4.1.2-lite-dgpu-dll",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna3"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-dgpu-cyboman-dll"
+		},
+		legacy_replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		},
+		models: [
+			{
+				id: "lite",
+				ini: {
+				}
+			}
+		]
+	},
+	{
+		id: "fsr-4.1.2-lite-dgpu-lossy-dll",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna3"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.2-lite-dgpu-lossy-cyboman-dll"
+		},
+		legacy_replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		},
+		models: [
+			{
+				id: "lossy",
+				ini: {
+				}
+			}
+		],
+		note: "Retrained weights: close to AMD's Lite picture, not identical. Never the default."
+	},
+	{
+		id: "fsr-4.1.1-dll",
+		family: "fsr",
+		version: "4.1.1",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna3",
+			"rdna35",
+			"rdna4"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.1-dll-loader",
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.1-dll-upscaler",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.1-dll-framegeneration"
+		}
+	},
+	{
+		id: "fsr-4.1.1-lite-dll",
+		family: "fsr",
+		version: "4.1.1",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.1.1-lite-exact-dll"
+		},
+		legacy_replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		},
+		models: [
+			{
+				id: "lite",
+				ini: {
+				}
+			}
+		]
+	},
+	{
+		id: "fsr-4.0.2c-dll",
+		family: "fsr",
+		version: "4.0.2c",
+		engine: "dll",
+		way: "fsr",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35"
+		],
+		image: 2,
+		cost: 3,
+		archive: "optiscaler-0.9.4",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.0.2c-int8"
+		},
+		legacy_replace: {
+			"amd_fidelityfx_loader_dx12.dll": "fsr-4.1.2-dll-loader",
+			"amd_fidelityfx_framegeneration_dx12.dll": "fsr-4.1.2-dll-framegeneration"
+		}
+	},
+	{
+		id: "fsr-4.1.2-fp8",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "optiscaler",
+		gpus: [
+			"rdna4"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-10-nightly",
+		extra_dir: "OptiScaler",
+		ini: {
+			"Upscalers.Dx12Upscaler": "ffx",
+			"Upscalers.Dx11Upscaler": "ffx_12",
+			"Upscalers.VulkanUpscaler": "ffx_12",
+			"FSR.Fsr4GpuSupport": "1",
+			"FSR.UpscalerIndex": "0"
+		}
+	},
+	{
+		id: "fsr-4.1.2-beta",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "optiscaler",
+		channel: "beta",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35",
+			"nvidia"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-10-nightly",
+		extra_dir: "OptiScaler",
+		assets: [
+			"amdxcffx64-4.1.1"
+		],
+		ini: {
+			"Upscalers.Dx12Upscaler": "fsr31",
+			"Upscalers.Dx11Upscaler": "fsr31_12",
+			"Upscalers.VulkanUpscaler": "fsr31_12",
+			"FSR.Fsr4GpuSupport": "4"
+		},
+		models: [
+			{
+				id: "lite",
+				ini: {
+					"FSR.Fsr4GpuSupport": "4"
+				}
+			},
+			{
+				id: "full",
+				ini: {
+					"FSR.Fsr4GpuSupport": "2"
+				}
+			}
+		],
+		note: "v10 replaced Fsr4Update/Fsr4ForceEnableInt8 with Fsr4GpuSupport (2 = INT8, 4 = INT8Lite). Lite is the default, as AMD's driver picks for APUs; full INT8 stays one tap away."
+	},
+	{
+		id: "fsr-4.1.1-rdna2",
+		family: "fsr",
+		version: "4.1.1",
+		engine: "optiscaler",
+		gpus: [
+			"rdna2"
+		],
+		image: 3,
+		cost: 3,
+		archive: "optiscaler-10-nightly",
+		extra_dir: "OptiScaler",
+		assets: [
+			"amdxcffx64-4.1.1-valve",
+			"amdxc64-rdna2"
+		],
+		ini: {
+			"Upscalers.Dx12Upscaler": "ffx",
+			"Upscalers.Dx11Upscaler": "ffx_12",
+			"Upscalers.VulkanUpscaler": "ffx_12",
+			"FSR.Fsr4GpuSupport": "2",
+			"FSR.UpscalerIndex": "1",
+			"Plugins.LoadCustomAmdxc64OnRdna2": "true"
+		},
+		note: "Valve's RDNA2 provider pair uses the v10 driver-provider path."
+	},
+	{
+		id: "fsr-4.1.1",
+		family: "fsr",
+		version: "4.1.2",
+		engine: "optiscaler",
+		gpus: [
+			"rdna3",
+			"rdna35",
+			"rdna4"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.5",
+		ini: {
+			"Upscalers.Dx12Upscaler": "fsr31",
+			"Upscalers.Dx11Upscaler": "fsr31_12",
+			"Upscalers.VulkanUpscaler": "fsr31_12",
+			"FSR.Fsr4Update": "true",
+			"FSR.Fsr4ForceEnableInt8": "true"
+		},
+		note: "FSR4 only runs through the FFX 3.1 path; Dx11 and Vulkan reach it via the D3D12 bridge."
+	},
+	{
+		id: "fsr-4.0.2c",
+		family: "fsr",
+		version: "4.0.2c",
+		engine: "optiscaler",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35"
+		],
+		image: 2,
+		cost: 3,
+		archive: "optiscaler-0.9.5",
+		replace: {
+			"amd_fidelityfx_upscaler_dx12.dll": "fsr-4.0.2c-int8"
+		},
+		ini: {
+			"Upscalers.Dx12Upscaler": "fsr31",
+			"Upscalers.Dx11Upscaler": "fsr31_12",
+			"Upscalers.VulkanUpscaler": "fsr31_12",
+			"FSR.Fsr4Update": "true"
+		}
+	},
+	{
+		id: "fsr-3.1",
+		family: "fsr",
+		version: "3.1.5",
+		engine: "optiscaler",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35",
+			"rdna4",
+			"intel",
+			"unknown",
+			"nvidia"
+		],
+		image: 1,
+		cost: 1,
+		archive: "optiscaler-0.9.5",
+		ini: {
+			"Upscalers.Dx12Upscaler": "fsr31",
+			"Upscalers.Dx11Upscaler": "fsr31",
+			"Upscalers.VulkanUpscaler": "fsr31",
+			"FSR.Fsr4Update": "false",
+			"FSR.UpscalerIndex": "0"
+		}
+	},
+	{
+		id: "xess",
+		family: "xess",
+		version: "2",
+		engine: "optiscaler",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35",
+			"rdna4",
+			"intel",
+			"unknown",
+			"nvidia"
+		],
+		image: 2,
+		cost: 2,
+		archive: "optiscaler-0.9.5",
+		ini: {
+			"Upscalers.Dx12Upscaler": "xess",
+			"Upscalers.Dx11Upscaler": "xess_12",
+			"Upscalers.VulkanUpscaler": "xess"
+		},
+		note: "Native XeSS on DX11 only runs on Arc; elsewhere it goes through the D3D12 bridge."
+	},
+	{
+		id: "proton-fsr4",
+		family: "proton",
+		version: "FSR 4",
+		engine: "proton",
+		gpus: [
+			"rdna3",
+			"rdna4"
+		],
+		image: 3,
+		cost: 2,
+		archive: "optiscaler-0.9.4",
+		note: "Proton-GE/EM and official Proton swap FSR 3.1 for FSR 4 themselves; the GPU and the game's Proton decide."
+	},
+	{
+		id: "hlx-fsr4",
+		family: "helixsr",
+		version: "FSR 4",
+		engine: "helixsr",
+		way: "fsr",
+		channel: "beta",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35",
+			"rdna4",
+			"intel"
+		],
+		image: 3,
+		cost: 2,
+		archive: "helixsr-3.2.0",
+		platform_assets: {
+			windows: [
+				"python-3.14.8-embed-amd64"
+			]
+		}
+	},
+	{
+		id: "dittosr-0.7.1",
+		family: "dittosr",
+		version: "0.7.1",
+		engine: "optiscaler",
+		channel: "beta",
+		gpus: [
+			"rdna2",
+			"rdna3",
+			"rdna35",
+			"rdna4",
+			"intel",
+			"unknown",
+			"nvidia"
+		],
+		image: 2,
+		cost: 1,
+		archive: "optiscaler-10-nightly",
+		extra_dir: "OptiScaler",
+		replace: {
+			"custom/DittoSR/ffx/amd_fidelityfx_dx12.dll": "dittosr-0.7.1-dx12",
+			"custom/DittoSR/ffx_vk/amd_fidelityfx_vk.dll": "dittosr-0.7.1-vulkan",
+			"custom/DittoSR/dlss/nvngx.dll": "dittosr-0.7.1-dx11",
+			"custom/DittoSR/LICENSE": "dittosr-0.7.1-license",
+			"custom/DittoSR/THIRD-PARTY-NOTICES.md": "dittosr-0.7.1-notices",
+			"custom/DittoSR/licenses/LICENSE-snapdragon-gsr.txt": "dittosr-0.7.1-gsr-license",
+			"custom/DittoSR/licenses/LICENSE-cortao.txt": "dittosr-0.7.1-cortao-license",
+			"custom/DittoSR/licenses/ffx_api/LICENSE.txt": "dittosr-0.7.1-ffx-license",
+			"custom/DittoSR/licenses/optiscaler/LICENSE.txt": "dittosr-0.7.1-opti-license"
+		},
+		ini: {
+			"Upscalers.Dx12Upscaler": "DittoSR",
+			"Upscalers.Dx11Upscaler": "DittoSR",
+			"Upscalers.VulkanUpscaler": "DittoSR"
+		},
+		note: "Custom provider for OptiScaler 10. Native DX11 requires a nightly with custom DLSS on DX11; game must expose a supported upscaler input."
+	}
+];
+
+function unquote$2(value) { return value.replace(/^(["'])(.*)\1$/, "$2"); }
+function configuredLaunchTools(launch, appid) {
+    const parsed = parse$2(launch, appid);
+    if (parsed.malformed)
+        return [];
+    const names = new Set();
+    for (const token of parsed.wrappers) {
+        const name = unquote$2(token).split("/").pop() ?? "";
+        if (["mako-run", "mako-launch", "mako-framegen"].includes(name))
+            names.add("Mako");
+        if (["lsfg", "lsfg-vk", "lsfg-run"].includes(name))
+            names.add("Lossless Scaling");
+    }
+    for (const { name, value } of parsed.envs) {
+        if (!unquote$2(value) || unquote$2(value) === "0")
+            continue;
+        if (["LSFGVK_PROFILE", "LSFG_PROCESS"].includes(name))
+            names.add("Lossless Scaling");
+        if (["MAKO_CONFIG", "MAKO_PROFILE"].includes(name))
+            names.add("Mako");
+        if (name === "WINE_FULLSCREEN_FSR")
+            names.add("FSR");
+        if (name === "PROTON_FSR4_UPGRADE")
+            names.add("Proton FSR 4");
+    }
+    return [...names];
+}
+
+const WRAPPERS = ["mako-run", "mako-launch", "mako-framegen"];
+const ENVS = ["MAKO_CONFIG", "MAKO_PROFILE"];
+function isMakoWrapper(token) {
+    return WRAPPERS.includes(token.replace(/^(["'])(.*)\1$/, "$2").split("/").pop() ?? "");
+}
+function makoLaunchOwnership(launch, receipt, steamAppid) {
+    const wrappers = parse$2(launch, steamAppid).wrappers.filter(isMakoWrapper);
+    const added = receipt?.wrappers.added ?? [];
+    const owns = (token) => added.some((entry) => unquote$1(entry) === unquote$1(token));
+    const managed = wrappers.some(owns);
+    const leftover = configuredLaunchTools(launch, steamAppid).includes("Mako") && (!managed || wrappers.some((token) => !owns(token)));
+    return { leftover, clearable: leftover && !managed };
+}
+function hasMakoLeftover(launch, receipt, steamAppid) {
+    return makoLaunchOwnership(launch, receipt, steamAppid).leftover;
+}
+function showMakoLeftover(isMako, hasProfile, leftover, foreignHdr) {
+    return !hasProfile && leftover && (isMako || !!foreignHdr);
+}
+const unquote$1 = (value) => value.replace(/^(["'])(.*)\1$/, "$2");
+/** For Steam shortcuts, the Mako profile carries the numeric launch identity. */
+function adoptedMakoReceipt(launch, appid, desired, steamAppid) {
+    const parsed = parse$2(launch, steamAppid);
+    if (parsed.malformed)
+        return null;
+    const env = parsed.envs.filter((entry) => entry.name.startsWith("MAKO_"));
+    if (new Set(env.map((entry) => entry.name)).size !== env.length)
+        return null;
+    const config = unquote$1(env.find((entry) => entry.name === "MAKO_CONFIG")?.value ?? "");
+    const match = config.match(/^(.+)\/\.config\/panel-de-control\/mako\/([0-9]{1,20})(-panel)?\/conf\.toml$/);
+    if (!match)
+        return null;
+    const [, home, id, slot = ""] = match;
+    if (!home.startsWith("/") || home.split("/").slice(1).some((part) => !part || part === "." || part === ".."))
+        return null;
+    const profile = `pdc-${id}`;
+    const profileDir = `${home}/.config/panel-de-control/mako/${id}${slot}`;
+    const launcher = `${profileDir}/launcher.conf`;
+    if (Object.keys(desired.env ?? {}).length && (!desired.env?.MAKO_CONFIG || !desired.env.MAKO_PROFILE))
+        return null;
+    if (!desired.env?.MAKO_PROFILE && id !== appid)
+        return null;
+    if (desired.env?.MAKO_CONFIG && unquote$1(desired.env.MAKO_CONFIG) !== config ||
+        desired.env?.MAKO_PROFILE && unquote$1(desired.env.MAKO_PROFILE) !== profile ||
+        desired.env?.MAKO_LAUNCH_CONFIG && unquote$1(desired.env.MAKO_LAUNCH_CONFIG) !== launcher)
+        return null;
+    const added = parsed.wrappers.filter(isMakoWrapper);
+    const wrapperPrefix = `${home}/.local/share/panel-de-control/mako/`;
+    const wrapper = added.length === 1 ? unquote$1(added[0]) : "";
+    const bridge = wrapper === `${profileDir}/mako-launch` && desired.wrappers?.length === 1;
+    if (!bridge && ![`${wrapperPrefix}4.6.0/bin/mako-launch`, `${wrapperPrefix}5/bin/mako-launch`].includes(wrapper))
+        return null;
+    if (desired.wrappers?.length && !desired.wrappers.some((expected) => unquote$1(expected) === wrapper))
+        return null;
+    const at = parsed.wrappers.indexOf(added[0]);
+    if (parsed.wrappers[at + 1]?.startsWith("-"))
+        return null;
+    if (unquote$1(env.find((entry) => entry.name === "MAKO_PROFILE")?.value ?? "") !== profile ||
+        !env.every((entry) => entry.name === "MAKO_CONFIG" || entry.name === "MAKO_PROFILE" ||
+            entry.name === "MAKO_LAUNCH_CONFIG" && unquote$1(entry.value) === launcher))
+        return null;
+    if (desired.env?.VKBASALT_CONFIG_FILE) {
+        const shader = `${profileDir}/vkBasalt.conf`;
+        if (unquote$1(desired.env.VKBASALT_CONFIG_FILE) !== shader)
+            return null;
+        for (const name of ["ENABLE_VKBASALT", "VKBASALT_CONFIG_FILE", "VKBASALT_CONFIG_RELOAD"]) {
+            const entries = parsed.envs.filter(entry => entry.name === name);
+            if (entries.length !== 1 || unquote$1(entries[0].value) !== (name === "VKBASALT_CONFIG_FILE" ? shader : "1"))
+                return null;
+            env.push(entries[0]);
+        }
+    }
+    return {
+        version: 1,
+        env: env.map((entry) => ({ name: entry.name, before: null, applied: entry.value })),
+        wrappers: { before: parsed.wrappers.filter((token) => token !== added[0]), applied: [...parsed.wrappers], added },
+    };
+}
+/** The launch options without Mako's wrapper, its own flags and its variables; null when there is nothing safe to take out. */
+function withoutMako(launch, steamAppid) {
+    let parsed = parse$2(launch, steamAppid);
+    if (parsed.malformed)
+        return null;
+    const wrappers = [];
+    let dropping = false;
+    for (const token of parsed.wrappers) {
+        if (isMakoWrapper(token)) {
+            dropping = true;
+            continue;
+        }
+        if (dropping && token.startsWith("-"))
+            continue;
+        dropping = false;
+        wrappers.push(token);
+    }
+    parsed = { ...parsed, wrappers };
+    for (const name of ENVS)
+        parsed = setEnv(parsed, name, null);
+    const value = serialize(parsed);
+    return value === serialize(parse$2(launch, steamAppid)) ? null : value;
+}
+async function clearMakoLeftover(appid, liveAppid, isNonSteam) {
+    const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
+    const steamAppid = isNonSteam ? undefined : String(liveAppid);
+    const value = details && makoLaunchOwnership(details.launch, receipt, steamAppid).clearable ? withoutMako(details.launch, steamAppid) : null;
+    let ok = false;
+    if (value !== null && writeLaunchOptions(liveAppid, value, isNonSteam, true)) {
+        // Steam takes a moment to hand the new options back.
+        for (let attempt = 0; attempt < 6 && !ok; attempt++) {
+            if (attempt)
+                await new Promise((resolve) => setTimeout(resolve, 150));
+            ok = (await readAppDetails(liveAppid, 400).catch(() => null))?.launch === value;
+        }
+    }
+    recordUiEvent$1("upscalers", "mako_leftover_clear", { appid: liveAppid }, ok);
+    return ok;
+}
+const NO_LEFTOVER = { leftover: false, clearable: false };
+function useMakoLeftover(appid, liveAppid, isNonSteam) {
+    const [ownership, setOwnership] = SP_REACT.useState(NO_LEFTOVER);
+    const check = SP_REACT.useCallback(async () => {
+        try {
+            const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
+            return details ? makoLaunchOwnership(details.launch, receipt, isNonSteam ? undefined : String(liveAppid)) : NO_LEFTOVER;
+        }
+        catch {
+            return NO_LEFTOVER;
+        }
+    }, [appid, liveAppid, isNonSteam]);
+    SP_REACT.useEffect(() => {
+        let alive = true;
+        const refresh = () => { void check().then((next) => { if (alive)
+            setOwnership(next); }); };
+        setOwnership(NO_LEFTOVER);
+        refresh();
+        window.addEventListener("pdc-mako-changed", refresh);
+        return () => { alive = false; window.removeEventListener("pdc-mako-changed", refresh); };
+    }, [check]);
+    const clear = SP_REACT.useCallback(async () => {
+        const ok = await clearMakoLeftover(appid, liveAppid, isNonSteam);
+        setOwnership(await check());
+        window.dispatchEvent(new Event("pdc-mako-changed"));
+        if (!ok)
+            throw new Error("launch_failed");
+    }, [check, appid, liveAppid, isNonSteam]);
+    return { ...ownership, clear };
+}
+
+function modErrorKey(code, source = "mod") {
+    if (code === "game_running")
+        return "up.engine.gameRunning";
+    if (["busy", "updating", "watch_expired", "mod_launch_conflict"].includes(code))
+        return `up.error.${code}`;
+    if (source === "eclipse")
+        return "up.eclipse.failed";
+    if (["mod_unsafe_archive", "mod_too_large", "mod_too_many_files"].includes(code))
+        return "up.error.mod_unsafe";
+    return ["mod_password", "mod_password_wrong", "mod_conflict", "mod_layout"].includes(code)
+        ? `up.error.${code}` : "up.error.mod_unreadable";
+}
+// Decky raises backend errors with an empty message on some versions; the code
+// then only survives as the last line of the Python traceback.
+function upscalerErrorCode(error) {
+    if (typeof error === "string")
+        return error || "generic";
+    const fields = error && typeof error === "object" ? error : {};
+    const message = typeof fields.message === "string" ? fields.message.trim() : "";
+    if (message)
+        return message;
+    for (const key of ["pythonTraceback", "stack"]) {
+        const text = fields[key];
+        const code = typeof text === "string" ? text.match(/Exception: ([a-z0-9_]+)\s*$/)?.[1] : undefined;
+        if (code)
+            return code;
+    }
+    return "generic";
+}
+
+const writing = new Set();
+const EMPTY_RECEIPT = { version: 1, env: [], wrappers: { before: [], applied: [], added: [] } };
+/** A receipt that claims options none of which are in the launch options any more. */
+function staleReceipt(launch, receipt, steamAppid) {
+    if (receipt.pending || (!receipt.env.length && !receipt.wrappers.added.length))
+        return false;
+    const parsed = parse$2(launch, steamAppid);
+    if (parsed.malformed)
+        return false;
+    return receipt.env.every((entry) => getEnv(parsed, entry.name) === null) && receipt.wrappers.added.every((token) => !parsed.wrappers.includes(token));
+}
+const token = (value) => /^[A-Za-z0-9_./:-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
+async function adoptOwnMako(appid, liveAppid, desired, previousLaunch, steamAppid) {
+    const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
+    if (!details)
+        return;
+    const plan = planLaunchOverlay(details.launch, desired, receipt, [], steamAppid);
+    if (!plan || (receipt && !plan.preserved.env.length && !plan.preserved.wrappers.length))
+        return;
+    if (!plan.preserved.env.every((name) => name.startsWith("MAKO_") || (previousLaunch?.env?.VKBASALT_CONFIG_FILE &&
+        ["ENABLE_VKBASALT", "VKBASALT_CONFIG_FILE", "VKBASALT_CONFIG_RELOAD"].includes(name))) || !plan.preserved.wrappers.every(isMakoWrapper))
+        return;
+    const adopted = adoptedMakoReceipt(details.launch, appid, previousLaunch ?? { env: desired.env }, steamAppid);
+    if (!adopted)
+        return;
+    const ok = await setUpscalerLaunchReceipt(appid, "mako", adopted).catch(() => false);
+    recordUiEvent$1("upscalers", "mako_adopt", { appid: liveAppid, env: adopted.env.length, hadReceipt: !!receipt }, ok);
+}
+function launchOverlay({ env, wrappers }) {
+    return {
+        env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, token(value)])),
+        wrappers: wrappers.map(token),
+    };
+}
+/** `reclaim`: the user asked for Mako here, so options that vanished from the launch options go back in. */
+async function saveMakoProfile(appid, liveAppid, config, isNonSteam = false, reclaim = false, restoreMissing = false) {
+    if (writing.has(appid))
+        throw new Error("mako_busy");
+    writing.add(appid);
+    const steamAppid = isNonSteam ? undefined : String(liveAppid);
+    let stage = "status";
+    try {
+        const status = await getMakoStatus(appid);
+        const previous = status?.profiles[appid] ?? null;
+        let dropped = null;
+        if (config) {
+            stage = isNonSteam ? "shortcut" : "steam";
+            const [details, receipt] = await Promise.all([readAppDetails(liveAppid), getUpscalerLaunchReceipt(appid, "mako")]);
+            if (!details && !previous)
+                throw new Error("launch_failed");
+            if (details && !previous && hasMakoLeftover(details.launch, receipt, steamAppid))
+                throw new Error("mako_foreign");
+            // Panel's Mako options left the launch options outside Panel (by hand, or Steam reset them): the old receipt
+            // would read that as the user's wish and refuse to put them back, even though they are saving Mako again.
+            if (details && details.launchKnown !== false && receipt && (reclaim || !previous) && staleReceipt(details.launch, receipt, steamAppid)) {
+                await setUpscalerLaunchReceipt(appid, "mako", EMPTY_RECEIPT);
+                dropped = receipt;
+            }
+        }
+        const patch = config?.scaling_enabled && !previous ? { enabled: false, ...config } : config;
+        stage = "profile";
+        const result = await setMakoGame(appid, patch);
+        stage = "launch";
+        let pending = false;
+        try {
+            const desired = launchOverlay(result);
+            if (previous || result.previous_launch) {
+                const expected = result.previous_launch ? launchOverlay(result.previous_launch) : undefined;
+                await adoptOwnMako(appid, liveAppid, desired, expected, steamAppid);
+            }
+            const applied = await applyManagedLaunch(appid, liveAppid, "mako", desired, {
+                isNonSteam, requireComplete: result.profile !== null, restoreMissing: restoreMissing && config !== null && result.profile !== null,
+            });
+            pending = !!applied.pending;
+            if (!applied.ok)
+                throw new Error("launch_failed");
+        }
+        catch (error) {
+            if (!pending || config === null || result.profile === null || (config.enabled === false && !previous?.scaling_enabled)) {
+                stage = "rollback";
+                await setMakoGame(appid, previous);
+                if (dropped)
+                    await setUpscalerLaunchReceipt(appid, "mako", dropped).catch(() => false);
+                stage = "launch";
+            }
+            throw error;
+        }
+        return result.profile;
+    }
+    catch (error) {
+        const reason = upscalerErrorCode(error);
+        const code = ["launch_failed", "mako_foreign", "mako_identity_ambiguous", "mako_conflict", "mako_options",
+            "mako_missing", "mako_dll_missing", "mako_dll_incompatible", "engine_network"].includes(reason) ? reason : "unknown";
+        recordUiEvent$1("upscalers", "mako_save", { appid: liveAppid, nonSteam: isNonSteam, engine: config?.engine, stage, code }, false);
+        throw error;
+    }
+    finally {
+        writing.delete(appid);
+        window.dispatchEvent(new Event("pdc-mako-changed"));
+    }
+}
+
 const switching = new Set();
 const scalerSwitching = (appid) => switching.has(appid);
 function changed() { if (typeof window !== "undefined")
@@ -26020,24 +26462,6 @@ async function prepareScalerTransition(game, direction, required = false, geProt
         }
         throw previousRemoved ? new Error("transition_failed_clean") : error;
     }
-}
-
-// Decky raises backend errors with an empty message on some versions; the code
-// then only survives as the last line of the Python traceback.
-function upscalerErrorCode(error) {
-    if (typeof error === "string")
-        return error || "generic";
-    const fields = error && typeof error === "object" ? error : {};
-    const message = typeof fields.message === "string" ? fields.message.trim() : "";
-    if (message)
-        return message;
-    for (const key of ["pythonTraceback", "stack"]) {
-        const text = fields[key];
-        const code = typeof text === "string" ? text.match(/Exception: ([a-z0-9_]+)\s*$/)?.[1] : undefined;
-        if (code)
-            return code;
-    }
-    return "generic";
 }
 
 const POLL_MS$h = 250;
@@ -26399,7 +26823,7 @@ const OVERVIEW_RETRY_MS = [2000, 5000, 15000, 30000, 60000];
 const STYLE_ID$5 = "pdc-up-cover-style";
 const HOST_ID$2 = "pdc-up-ingame";
 const COVER_IMAGE = /\/(?:assets|customimages|apps)\/(\d+)(?:\/|p\.|\.)/;
-const PROVIDER_NAMES = { fsr: "FSR", xess: "XeSS", dlss: "DLSS" };
+const PROVIDER_NAMES = { fsr: "FSR", xess: "XeSS", dlss: "DLSS", dittosr: "DittoSR" };
 const badgePill = {
     background: theme.inGameBadge.surface,
     borderRadius: theme.inGameBadge.radius,
@@ -27027,7 +27451,8 @@ const InGameBadge = () => {
         refreshOverview(() => active).catch(() => { });
         return () => { active = false; };
     }, [running?.liveAppid]);
-    const live_ = useOverlayLive(running ? String(running.liveAppid) : null, !!badge);
+    const liveAppid = running ? String(running.liveAppid) : null;
+    const live_ = useOverlayLive(liveAppid, !!badge || !!(liveAppid && standaloneName(liveAppid)));
     const { live, lossless, makoResolutionWarning, makoMultiplier, makoSpatial } = live_;
     // A spatial-only or idle runtime may not say which model it loaded; the profile's version still does.
     const makoLabel = live_.makoName ?? (running && makoLabels[String(running.liveAppid)]) ?? "Mako";
@@ -27037,7 +27462,10 @@ const InGameBadge = () => {
     const observedFamily = live?.provider_family ?? null;
     const observedName = live?.provider_name ?? (observedFamily ? PROVIDER_NAMES[observedFamily] : null);
     const observedVersion = live?.provider_confidence === "log_provider" ? live.provider_version : null;
-    const observedProvider = badge && (!badge.engine || badge.engine === "optiscaler") && live?.provider_source === "optiscaler_log" && observedName
+    const sparking = live?.provider_source === "dbsz_log";
+    const observedScaler = sparking || live?.provider_source === "dlss_iv_log" || live?.provider_source === "dittosr_log"
+        || (badge && (!badge.engine || badge.engine === "optiscaler") && live?.provider_source === "optiscaler_log");
+    const observedProvider = observedScaler && observedName
         ? [observedName, observedVersion, observedVersion && live.provider_model].filter(Boolean).join(" ")
         : null;
     const fallback = live ? live.fallback ?? null : badge?.fallback ?? null;
@@ -27047,7 +27475,8 @@ const InGameBadge = () => {
         : observedProvider ?? (badge?.engine === "optiscaler" && live ? "OptiScaler" : badge?.label);
     const fgLabel = lossless
         ? `Lossless Scaling ×${lossless.multiplier} · ${t("up.lsfg.flowScale")} ${Math.round(lossless.flow_scale * 100)} %`
-        : badge?.fg ? t(`up.fg.pick.${badge.fgRoute ?? "optiscaler"}`) : badge?.modFg ?? null;
+        : sparking && live.fg ? "FSR FG"
+            : badge?.fg ? t(`up.fg.pick.${badge.fgRoute ?? "optiscaler"}`) : badge?.modFg ?? null;
     // OptiScaler's own FG reading says nothing about the frame generation a mod runs.
     const fgState = badge?.fg && badge.fgRoute === "helixsr-fg" && !lossless
         ? t(live?.fg_provider_state === "loaded" ? "up.overlay.fgLoaded"
@@ -27099,7 +27528,7 @@ const InGameBadge = () => {
     }, [running?.liveAppid, hasContent]);
     const sectionShown = inSection && !!surface?.visible;
     const visible = hasContent && (sectionShown || (gameInFront && (mode === "always" || (mode === "start" && startWindow))));
-    const scalerShown = !!badge && (installedDll || !!live || !visible);
+    const scalerShown = !!observedProvider || (!!badge && (installedDll || !!live || !visible));
     if (!host)
         return null;
     const ghostShown = !!ghostShot && !!running;
@@ -27111,7 +27540,7 @@ const InGameBadge = () => {
                             pointerEvents: "none", padding: "8px 16px", borderRadius: 999, background: "rgba(10,12,18,.8)",
                             color: "#fff", font: "600 13px/16px 'Motiva Sans', Arial, sans-serif", whiteSpace: "nowrap",
                             boxShadow: "inset 0 0 0 1px rgba(255,255,255,.16)",
-                        }, children: t("up.compare.ghostHint") })] }), host), (badge || fgLabel || makoResolutionWarning || makoMultiplier !== null || makoSpatial) && SP_REACTDOM.createPortal(SP_JSX.jsxs("div", { style: {
+                        }, children: t("up.compare.ghostHint") })] }), host), (scalerShown || fgLabel || makoResolutionWarning || makoMultiplier !== null || makoSpatial) && SP_REACTDOM.createPortal(SP_JSX.jsxs("div", { style: {
                     // Top centre: Steam's performance overlay owns the top-left corner and the Quick Access Menu the right.
                     // Opaque on purpose: over a running game the translucent fill showed as bare text on a Steam Deck.
                     position: "fixed", top: topReach ? topReach + 6 : 10, left: "50%", zIndex: 2147483001, pointerEvents: "none",
@@ -27238,6 +27667,7 @@ function steamFacts(details, userId) {
         beta: typeof details.strSelectedBeta === "string" ? details.strSelectedBeta.slice(0, 64) : null,
         build_id: typeof details.nBuildID === "number" ? details.nBuildID : null,
         compat_tool: typeof details.strCompatToolName === "string" ? details.strCompatToolName.slice(0, 80) : null,
+        compat_priority: details.nCompatToolPriority,
         launch_options: typeof details.strLaunchOptions === "string" ? details.strLaunchOptions.slice(0, 4096) : null,
     };
 }
@@ -27338,6 +27768,90 @@ function useHudView(runtime) {
     return SP_REACT.useSyncExternalStore((listener) => runtime?.subscribe(listener) ?? (() => undefined), () => runtime?.snapshot() ?? EMPTY$3);
 }
 
+function displayStore() {
+    // Steam creates this singleton lazily when its display settings are opened.
+    const live = window.SystemStoragStore;
+    if (typeof live?.SetDisplayAdaptiveBrightnessEnabled === "function")
+        return live;
+    return DFL.findModuleChild((module) => {
+        if (!module || typeof module !== "object")
+            return undefined;
+        for (const key in module) {
+            try {
+                const candidate = module[key];
+                if (typeof candidate?.prototype?.SetDisplayAdaptiveBrightnessEnabled === "function"
+                    && typeof candidate.Get === "function")
+                    return candidate.Get();
+            }
+            catch { /* Steam exports can be unavailable during startup. */ }
+        }
+        return undefined;
+    });
+}
+function useAdaptiveBrightness(watch = true) {
+    const [control, setControl] = SP_REACT.useState();
+    SP_REACT.useEffect(() => {
+        if (!watch)
+            return;
+        let active = true;
+        let store;
+        let requested;
+        let confirmation;
+        let timer;
+        let subscription;
+        function refresh(final = false) {
+            if (!active)
+                return;
+            try {
+                store ?? (store = displayStore());
+            }
+            catch {
+                return;
+            }
+            const available = store?.msgSettings?.is_adaptive_brightness_available;
+            const enabled = store?.msgSettings?.display_adaptive_brightness_enabled;
+            if (requested !== undefined && (final || enabled === requested)) {
+                clearTimeout(confirmation);
+                recordUiEvent$1("display", "adaptive_readback", { requested, enabled }, enabled === requested);
+                requested = undefined;
+            }
+            setControl(typeof available === "boolean" ? { available, enabled, setEnabled } : undefined);
+        }
+        function setEnabled(enabled) {
+            if (!active || !store?.msgSettings?.is_adaptive_brightness_available)
+                return;
+            clearTimeout(confirmation);
+            try {
+                store.SetDisplayAdaptiveBrightnessEnabled(enabled);
+                requested = enabled;
+                confirmation = setTimeout(() => refresh(true), 500);
+                recordUiEvent$1("display", "adaptive_requested", { enabled });
+            }
+            catch {
+                requested = undefined;
+                recordUiEvent$1("display", "adaptive_requested", { enabled }, false);
+            }
+        }
+        refresh();
+        try {
+            const system = SteamClient.System;
+            subscription = system.RegisterForSettingsChanges(() => {
+                // Steam can notify before its store consumes the new settings.
+                clearTimeout(timer);
+                timer = setTimeout(refresh, 0);
+            });
+        }
+        catch { /* Older clients only support direct readback. */ }
+        return () => {
+            active = false;
+            clearTimeout(timer);
+            clearTimeout(confirmation);
+            subscription?.unregister?.();
+        };
+    }, [watch]);
+    return watch && control ? control : { available: undefined, enabled: undefined, setEnabled: (_) => { } };
+}
+
 const gamepadNavigation$5 = createThemeNavigationAccess();
 const ReportKindCard = ({ label, icon, selected, color, tint, preferredFocus, onSelect }) => {
     const [focused, setFocused] = SP_REACT.useState(false);
@@ -27398,6 +27912,7 @@ const ReportBody = ({ closeModal, initialCategories = [] }) => {
     const [kind, setKind] = SP_REACT.useState(null);
     const [choosingKind, setChoosingKind] = SP_REACT.useState(true);
     const [selected, setSelected] = SP_REACT.useState(initialCategories);
+    const adaptive = useAdaptiveBrightness(selected.includes("display") || selected.includes("system"));
     const [text, setText] = SP_REACT.useState("");
     const [phase, setPhase] = SP_REACT.useState("form");
     const [result, setResult] = SP_REACT.useState(null);
@@ -27433,7 +27948,7 @@ const ReportBody = ({ closeModal, initialCategories = [] }) => {
             }
             catch { }
         }
-        const context = buildReportContext(selected, steamDisplay, launchContext, quickAccessTabDiagnostics(window, getQamDocument()), kind, selected.includes("hud") ? steamOverlay.diagnostics() : undefined, themeDisplay, themeSurface);
+        const context = buildReportContext(selected, steamDisplay, launchContext, quickAccessTabDiagnostics(window, getQamDocument()), kind, selected.includes("hud") ? steamOverlay.diagnostics() : undefined, themeDisplay, themeSurface, adaptive);
         if (selected.includes("upscalers"))
             context.upscalers = await upscalersReportContext();
         if (selected.includes("hud")) {
@@ -29441,6 +29956,7 @@ function ControlCenterShell({ device, gameName, learning, sections, activeId, sh
         if (!mounting)
             reset();
         let cancelled = false;
+        let entryFocus = null;
         const frame = view.requestAnimationFrame(() => {
             if (cancelled || !surface.isConnected)
                 return;
@@ -29477,13 +29993,38 @@ function ControlCenterShell({ device, gameName, learning, sections, activeId, sh
             observer.observe(back, { attributes: true, attributeFilter: ["class"] });
         // Early checks leave a missing focus to Steam, which may still assign it.
         const fallbacks = [];
-        if (!request) {
+        // Late cards can push the initial slider below the QAM without a focus change.
+        const viewport = sectionViewKey && surface.closest("[id^='quickaccess_content_']");
+        const checkLayout = () => {
+            if (!viewport || cancelled || doc.visibilityState === "hidden")
+                return;
+            const current = doc.querySelector(".gpfocus");
+            if (!entryFocus && current && surface.contains(current))
+                entryFocus = current;
+            if (!entryFocus || current !== entryFocus || viewport.scrollTop)
+                return;
+            const bounds = viewport.getBoundingClientRect();
+            if (bounds.height && entryFocus.getBoundingClientRect().top >= bounds.bottom) {
+                focusShellDestination(surface, resolved.mode, dashboardOrigin);
+            }
+        };
+        const resize = viewport && view.ResizeObserver ? new view.ResizeObserver(checkLayout) : null;
+        if (resize) {
+            resize.observe(surface);
+            fallbacks.push(view.setTimeout(() => resize.disconnect(), 2000));
+        }
+        if (viewport || !request) {
             ENTRY_FOCUS_FALLBACK_MS.forEach((delay, index) => {
-                fallbacks.push(view.setTimeout(() => recoverEntry(index === ENTRY_FOCUS_FALLBACK_MS.length - 1), delay));
+                fallbacks.push(view.setTimeout(() => {
+                    if (!request)
+                        recoverEntry(index === ENTRY_FOCUS_FALLBACK_MS.length - 1);
+                    checkLayout();
+                }, delay));
             });
         }
         return () => {
             cancelled = true;
+            resize?.disconnect();
             observer?.disconnect();
             view.clearTimeout(sidebarFallback);
             view.cancelAnimationFrame(frame);
@@ -31612,9 +32153,14 @@ function useTdp() {
     }, [tdp?.recovery_pending]);
     // Re-fetch TDP on a charger flip so the ceiling (battery vs charger) updates.
     const lastAc = SP_REACT.useRef(null);
+    const appid = game?.appid;
     SP_REACT.useEffect(() => {
+        let active = true;
+        setPower(null);
         const tick = () => getPowerDraw()
             .then((p) => {
+            if (!active)
+                return;
             setPower(p);
             setTdp((current) => current ? { ...current, ownership: p.ownership } : current);
             if (lastAc.current !== null && lastAc.current !== p.on_ac)
@@ -31624,9 +32170,11 @@ function useTdp() {
             .catch(() => { });
         tick();
         const id = setInterval(tick, 1000);
-        return () => clearInterval(id);
-    }, [refresh]);
-    const appid = game?.appid;
+        return () => {
+            active = false;
+            clearInterval(id);
+        };
+    }, [refresh, appid]);
     SP_REACT.useEffect(() => {
         let alive = true;
         const unsubscribe = subscribePowerOwnershipChanged((owner) => {
@@ -40985,6 +41533,10 @@ function fsrUnavailableReason(gpu, capabilities) {
     return "params.fsr4.unsupported";
 }
 
+function hasPerformanceHud() {
+    const settings = getHudRuntime()?.snapshot().state?.settings;
+    return (settings?.mode === "v2" && settings.enabled) || steamOverlay.diagnostics().master_enabled === true;
+}
 // Icon per sub-group heading so each group is scannable at a glance.
 const SUBGROUP_ICONS = {
     "params.sub.perf": SP_JSX.jsx(LuGauge, { size: 13 }),
@@ -41074,7 +41626,7 @@ const LaunchEditorBody = ({ game }) => {
     const frequents = tools ? frequentPills(ed.usage, tools).filter((p) => pillVisible(p, supportedEnvs, gpu)) : [];
     // No usage yet → offer a "Start here" set of safe recommended picks instead.
     const starters = tools && frequents.length === 0 ? recommendedPills(tools, supportedEnvs, gpu) : [];
-    return (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.md, padding: theme.space.sm, maxWidth: 760, width: "100%", margin: "0 auto" }, children: [SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.md }, children: [SP_JSX.jsx(GameCover, { urls: game.coverUrls, name: game.name, width: 52 }), SP_JSX.jsxs("div", { style: { flex: 1, minWidth: 0 }, children: [SP_JSX.jsx("div", { style: { fontSize: theme.font.value, color: theme.color.textPrimary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: game.name }), SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: game.isNonSteam ? t("params.badge.nonSteam") : t("params.badge.steam") })] }), SP_JSX.jsxs(FocusableCard, { onActivate: () => void toggleHidden(), emphasized: gameHidden, style: { flexShrink: 0, padding: 8, gap: 6 }, children: [gameHidden ? SP_JSX.jsx(LuEye, { size: 18, color: theme.color.accent }) : SP_JSX.jsx(LuEyeOff, { size: 18, color: theme.color.textMuted }), SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: gameHidden ? theme.color.accent : theme.color.textMuted }, children: t(gameHidden ? "params.unhide" : "params.hide") })] })] }), isRunning && (SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, display: "flex", alignItems: "center", gap: 6 }, children: [SP_JSX.jsx(LuTriangleAlert, { size: 13, style: { flexShrink: 0 } }), " ", t("params.running.restart")] })), ed.error ? (SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, display: "flex", gap: 6, alignItems: "flex-start" }, children: [SP_JSX.jsx(LuTriangleAlert, { size: 14, style: { marginTop: 1, flexShrink: 0 } }), SP_JSX.jsx("span", { children: t("params.readError") })] })) : ed.loading || tools === null || (custom.vars === null && !custom.error) ? (SP_JSX.jsx(Loading, {})) : ed.malformed ? (SP_JSX.jsxs("div", { children: [SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, display: "flex", gap: 6, alignItems: "flex-start", marginBottom: theme.space.sm }, children: [SP_JSX.jsx(LuTriangleAlert, { size: 14, style: { marginTop: 1, flexShrink: 0 } }), SP_JSX.jsx("span", { children: t("params.malformed") })] }), SP_JSX.jsx("div", { style: { ...theme.card, padding: theme.space.md, fontFamily: "monospace", fontSize: theme.font.caption, lineHeight: 1.7, wordBreak: "break-all", color: theme.color.textMuted }, children: ed.raw })] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.ok, display: "flex", alignItems: "center", gap: 6 }, children: [SP_JSX.jsx(LuShieldCheck, { size: 14 }), " ", t("params.reassure")] }), versionLabel && (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t("params.detectedProton", { name: versionLabel }) }))] }), frequents.length > 0 && (SP_JSX.jsxs("div", { children: [SP_JSX.jsx(Heading, { icon: SP_JSX.jsx(LuStar, { size: 13 }), children: t("params.frequent") }), frequents.map((p) => (SP_JSX.jsx(LaunchRow, { pill: p, ed: ed, tools: tools, gpu: gpu, supportedEnvs: supportedEnvs, catalog: catalog }, `fav-${p.id}`)))] })), starters.length > 0 && (SP_JSX.jsxs("div", { children: [SP_JSX.jsx(Heading, { icon: SP_JSX.jsx(LuSparkles, { size: 13 }), children: t("params.startHere") }), starters.map((p) => (SP_JSX.jsx(LaunchRow, { pill: p, ed: ed, tools: tools, gpu: gpu, supportedEnvs: supportedEnvs, catalog: catalog }, `start-${p.id}`)))] })), SUBGROUP_ORDER.common.map((sg) => (SP_JSX.jsx(Subgroup, { section: "common", subgroup: sg, ed: ed, tools: tools, envs: supportedEnvs, gpu: gpu, catalog: catalog }, sg))), SP_JSX.jsx(Subgroup, { section: "advanced", subgroup: CUSTOM_SUBGROUP, ed: ed, tools: tools, envs: supportedEnvs, gpu: gpu, catalog: catalog }), SP_JSX.jsx(Fold$1, { title: t("params.advanced"), summary: advancedCount > 0 ? `${advancedCount}` : "", onOpenChange: setAdvancedOpen, children: SUBGROUP_ORDER.advanced.filter((sg) => sg !== CUSTOM_SUBGROUP).map((sg) => (SP_JSX.jsx(Subgroup, { section: "advanced", subgroup: sg, fsrReason: fsrReason, ed: ed, tools: tools, envs: supportedEnvs, gpu: gpu, catalog: catalog }, sg))) }), SP_JSX.jsx(Fold$1, { title: t("params.showCommand"), children: SP_JSX.jsx(LaunchPreview, { preview: ed.preview, owned: owned }) }), SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 18, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [ed.status === "saving" && SP_JSX.jsx("span", { children: t("params.saving") }), ed.status === "saved" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(LuCheck, { size: 14, color: theme.color.ok }), SP_JSX.jsx("span", { style: { color: theme.color.ok }, children: t("params.saved") })] })), ed.status === "error" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(LuTriangleAlert, { size: 14, color: theme.color.warn }), SP_JSX.jsx("span", { style: { color: theme.color.warn }, children: t("params.saveError") })] }))] })] }))] }));
+    return (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.md, padding: theme.space.sm, maxWidth: 760, width: "100%", margin: "0 auto" }, children: [SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.md }, children: [SP_JSX.jsx(GameCover, { urls: game.coverUrls, name: game.name, width: 52 }), SP_JSX.jsxs("div", { style: { flex: 1, minWidth: 0 }, children: [SP_JSX.jsx("div", { style: { fontSize: theme.font.value, color: theme.color.textPrimary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: game.name }), SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: game.isNonSteam ? t("params.badge.nonSteam") : t("params.badge.steam") })] }), SP_JSX.jsxs(FocusableCard, { onActivate: () => void toggleHidden(), emphasized: gameHidden, style: { flexShrink: 0, padding: 8, gap: 6 }, children: [gameHidden ? SP_JSX.jsx(LuEye, { size: 18, color: theme.color.accent }) : SP_JSX.jsx(LuEyeOff, { size: 18, color: theme.color.textMuted }), SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: gameHidden ? theme.color.accent : theme.color.textMuted }, children: t(gameHidden ? "params.unhide" : "params.hide") })] })] }), isRunning && (SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, display: "flex", alignItems: "center", gap: 6 }, children: [SP_JSX.jsx(LuTriangleAlert, { size: 13, style: { flexShrink: 0 } }), " ", t("params.running.restart")] })), ed.error ? (SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, display: "flex", gap: 6, alignItems: "flex-start" }, children: [SP_JSX.jsx(LuTriangleAlert, { size: 14, style: { marginTop: 1, flexShrink: 0 } }), SP_JSX.jsx("span", { children: t("params.readError") })] })) : ed.loading || tools === null || (custom.vars === null && !custom.error) ? (SP_JSX.jsx(Loading, {})) : ed.malformed ? (SP_JSX.jsxs("div", { children: [SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, display: "flex", gap: 6, alignItems: "flex-start", marginBottom: theme.space.sm }, children: [SP_JSX.jsx(LuTriangleAlert, { size: 14, style: { marginTop: 1, flexShrink: 0 } }), SP_JSX.jsx("span", { children: t("params.malformed") })] }), SP_JSX.jsx("div", { style: { ...theme.card, padding: theme.space.md, fontFamily: "monospace", fontSize: theme.font.caption, lineHeight: 1.7, wordBreak: "break-all", color: theme.color.textMuted }, children: ed.raw })] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [SP_JSX.jsxs("div", { style: { fontSize: theme.font.caption, color: theme.color.ok, display: "flex", alignItems: "center", gap: 6 }, children: [SP_JSX.jsx(LuShieldCheck, { size: 14 }), " ", t("params.reassure")] }), versionLabel && (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t("params.detectedProton", { name: versionLabel }) }))] }), ed.selections.mangohud === true && hasPerformanceHud() && (SP_JSX.jsx(NoticeRow, { action: { label: t("params.removeMangoHud"), onPress: () => ed.set("mangohud", false) }, children: t("params.duplicateHud") })), frequents.length > 0 && (SP_JSX.jsxs("div", { children: [SP_JSX.jsx(Heading, { icon: SP_JSX.jsx(LuStar, { size: 13 }), children: t("params.frequent") }), frequents.map((p) => (SP_JSX.jsx(LaunchRow, { pill: p, ed: ed, tools: tools, gpu: gpu, supportedEnvs: supportedEnvs, catalog: catalog }, `fav-${p.id}`)))] })), starters.length > 0 && (SP_JSX.jsxs("div", { children: [SP_JSX.jsx(Heading, { icon: SP_JSX.jsx(LuSparkles, { size: 13 }), children: t("params.startHere") }), starters.map((p) => (SP_JSX.jsx(LaunchRow, { pill: p, ed: ed, tools: tools, gpu: gpu, supportedEnvs: supportedEnvs, catalog: catalog }, `start-${p.id}`)))] })), SUBGROUP_ORDER.common.map((sg) => (SP_JSX.jsx(Subgroup, { section: "common", subgroup: sg, ed: ed, tools: tools, envs: supportedEnvs, gpu: gpu, catalog: catalog }, sg))), SP_JSX.jsx(Subgroup, { section: "advanced", subgroup: CUSTOM_SUBGROUP, ed: ed, tools: tools, envs: supportedEnvs, gpu: gpu, catalog: catalog }), SP_JSX.jsx(Fold$1, { title: t("params.advanced"), summary: advancedCount > 0 ? `${advancedCount}` : "", onOpenChange: setAdvancedOpen, children: SUBGROUP_ORDER.advanced.filter((sg) => sg !== CUSTOM_SUBGROUP).map((sg) => (SP_JSX.jsx(Subgroup, { section: "advanced", subgroup: sg, fsrReason: fsrReason, ed: ed, tools: tools, envs: supportedEnvs, gpu: gpu, catalog: catalog }, sg))) }), SP_JSX.jsx(Fold$1, { title: t("params.showCommand"), children: SP_JSX.jsx(LaunchPreview, { preview: ed.preview, owned: owned }) }), SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 18, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [ed.status === "saving" && SP_JSX.jsx("span", { children: t("params.saving") }), ed.status === "saved" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(LuCheck, { size: 14, color: theme.color.ok }), SP_JSX.jsx("span", { style: { color: theme.color.ok }, children: t("params.saved") })] })), ed.status === "error" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(LuTriangleAlert, { size: 14, color: theme.color.warn }), SP_JSX.jsx("span", { style: { color: theme.color.warn }, children: t("params.saveError") })] }))] })] }))] }));
 };
 const LaunchEditorModal = ({ game, closeModal }) => (SP_JSX.jsx(DFL.ModalRoot, { closeModal: closeModal, bAllowFullSize: true, children: SP_JSX.jsx(LaunchEditorBody, { game: game }) }));
 /** Open the full-screen launch-options editor for a game. `onClosed` re-syncs the list. */
@@ -43935,7 +44487,8 @@ async function transitionFrameGen(steps) {
 const MULTIPLIERS$1 = [2, 3, 4, 5];
 const FLOWS = ["quality", "balanced", "performance", "fastest", "manual"];
 const FG_MODES = ["quality", "balanced", "performance", "extra-performance"];
-const MakoControls = ({ profile, disabled, duo, showHdr = false, appid, onChange }) => {
+const SHADER_EFFECTS = ["vibrance", "clarity", "sepia", "monochrome"];
+const MakoControls = ({ profile, disabled, duo, showHdr = false, shadersSupported = false, shaderInstallBlocked = false, appid, onChange }) => {
     const { t } = useI18n();
     const [target, setTarget] = SP_REACT.useState(profile.target_fps);
     const pending = SP_REACT.useRef(null);
@@ -43954,7 +44507,7 @@ const MakoControls = ({ profile, disabled, duo, showHdr = false, appid, onChange
         pending.current = setTimeout(() => { pending.current = null; onChange({ ...profile, target_fps: next }); }, 350);
     };
     const mako5 = profile.engine === 5;
-    return SP_JSX.jsxs(ListCard, { children: [mako5 && SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-fg-mode`, showLabel: true, label: t("up.mako.fgMode"), value: profile.fg_mode ?? "balanced", disabled: disabled, options: FG_MODES.map(mode => ({ value: mode, label: t(`up.mako.fgMode.${mode}`) })), onChange: fg_mode => change({ ...profile, fg_mode }) }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-mode`, showLabel: true, label: t("up.mako.mode"), value: profile.mode, disabled: disabled, options: ["fixed", "adaptive"].map(mode => ({ value: mode, label: t(`up.mako.${mode}`) })), onChange: mode => change({ ...profile, mode }) }), profile.mode === "fixed" ? SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-multiplier`, showLabel: true, label: t("up.lsfg.multiplier"), value: String(profile.multiplier), disabled: disabled, options: MULTIPLIERS$1.map(multiplier => ({ value: String(multiplier), label: `×${multiplier}` })), onChange: value => change({ ...profile, multiplier: Number(value) }) }) : SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(ContainedSlider, { label: t("up.mako.target"), value: target, min: 30, max: 240, step: 1, showValue: true, disabled: disabled, bottomSeparator: "none", onChange: slide }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-max`, showLabel: true, label: t("up.mako.max"), value: String(profile.max_multiplier), disabled: disabled, options: MULTIPLIERS$1.map(multiplier => ({ value: String(multiplier), label: `×${multiplier}` })), onChange: value => change({ ...profile, max_multiplier: Number(value) }) })] }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-flow`, showLabel: true, label: t("up.lsfg.flow"), value: profile.flow, disabled: disabled, options: FLOWS.map(flow => ({ value: flow, label: t(`up.lsfg.flow.${flow}`) })), onChange: flow => change({ ...profile, flow }) }), profile.flow === "manual" && SP_JSX.jsx(FlowScale, { appid: appid, value: profile.flow_scale ?? 0.75, disabled: disabled, onCommit: flow_scale => change({ ...profile, flow_scale }) }), !mako5 && SP_JSX.jsx(ListRow, { label: t("up.lsfg.light"), caption: t("up.lsfg.lightHint"), on: profile.performance, disabled: disabled, onPress: () => change({ ...profile, performance: !profile.performance }) }), showHdr && SP_JSX.jsx(ListRow, { label: t("up.mako.hdr"), caption: t("up.mako.hdrHint"), on: !!profile.hdr, disabled: disabled, onPress: () => change({ ...profile, hdr: !profile.hdr }) })] });
+    return SP_JSX.jsxs(ListCard, { children: [mako5 && SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-fg-mode`, showLabel: true, label: t("up.mako.fgMode"), value: profile.fg_mode ?? "balanced", disabled: disabled, options: FG_MODES.map(mode => ({ value: mode, label: t(`up.mako.fgMode.${mode}`) })), onChange: fg_mode => change({ ...profile, fg_mode }) }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-mode`, showLabel: true, label: t("up.mako.mode"), value: profile.mode, disabled: disabled, options: ["fixed", "adaptive"].map(mode => ({ value: mode, label: t(`up.mako.${mode}`) })), onChange: mode => change({ ...profile, mode }) }), profile.mode === "fixed" ? SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-multiplier`, showLabel: true, label: t("up.lsfg.multiplier"), value: String(profile.multiplier), disabled: disabled, options: MULTIPLIERS$1.map(multiplier => ({ value: String(multiplier), label: `×${multiplier}` })), onChange: value => change({ ...profile, multiplier: Number(value) }) }) : SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(ContainedSlider, { label: t("up.mako.target"), value: target, min: 30, max: 240, step: 1, showValue: true, disabled: disabled, bottomSeparator: "none", onChange: slide }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-max`, showLabel: true, label: t("up.mako.max"), value: String(profile.max_multiplier), disabled: disabled, options: MULTIPLIERS$1.map(multiplier => ({ value: String(multiplier), label: `×${multiplier}` })), onChange: value => change({ ...profile, max_multiplier: Number(value) }) })] }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-flow`, showLabel: true, label: t("up.lsfg.flow"), value: profile.flow, disabled: disabled, options: FLOWS.map(flow => ({ value: flow, label: t(`up.lsfg.flow.${flow}`) })), onChange: flow => change({ ...profile, flow }) }), profile.flow === "manual" && SP_JSX.jsx(FlowScale, { appid: appid, value: profile.flow_scale ?? 0.75, disabled: disabled, onCommit: flow_scale => change({ ...profile, flow_scale }) }), !mako5 && SP_JSX.jsx(ListRow, { label: t("up.lsfg.light"), caption: t("up.lsfg.lightHint"), on: profile.performance, disabled: disabled, onPress: () => change({ ...profile, performance: !profile.performance }) }), showHdr && SP_JSX.jsx(ListRow, { label: t("up.mako.hdr"), caption: t("up.mako.hdrHint"), on: !!profile.hdr, disabled: disabled, onPress: () => change({ ...profile, hdr: !profile.hdr }) }), mako5 && shadersSupported && SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(ListRow, { label: t("up.mako.shaders"), caption: t(shaderInstallBlocked ? "up.mako.shadersCloseGame" : "up.mako.shadersHint"), on: !!profile.shaders_enabled, disabled: disabled || shaderInstallBlocked, onPress: () => change({ ...profile, shaders_enabled: !profile.shaders_enabled }) }), profile.shaders_enabled && SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:mako-shader-effect`, showLabel: true, label: t("up.mako.shaders.effect"), value: profile.shader_effect ?? "vibrance", disabled: disabled || shaderInstallBlocked, options: SHADER_EFFECTS.map(effect => ({ value: effect, label: t(`up.mako.shaders.${effect}`) })), onChange: shader_effect => change({ ...profile, shader_effect }) })] })] });
 };
 
 const MULTIPLIERS = [2, 3, 4, 5, 6];
@@ -44216,12 +44769,16 @@ const FrameGenRow = ({ anrSettings = [], appid, liveAppid, isNonSteam, gameRunni
     };
     const saveMako = async (next, reclaim = false) => {
         restartToken.current += 1;
+        if (next?.engine === 5 && next.shaders_enabled && !mako?.v5?.shaders_ready)
+            setMako(await installMako(5));
         const patch = next ? {
-            enabled: true, engine: next.engine ?? 4, mode: next.mode, multiplier: next.multiplier, target_fps: next.target_fps,
+            enabled: next.enabled ?? true, engine: next.engine ?? 4, mode: next.mode, multiplier: next.multiplier, target_fps: next.target_fps,
             max_multiplier: next.max_multiplier, flow: next.flow, performance: next.performance,
             ...(next.fg_mode ? { fg_mode: next.fg_mode } : {}), ...(next.flow_scale !== undefined ? { flow_scale: next.flow_scale } : {}),
             ...(next.hdr !== undefined ? { hdr: next.hdr } : {}),
-        } : { enabled: false };
+            shaders_enabled: next.engine === 5 && !!next.shaders_enabled,
+            ...(next.shader_effect ? { shader_effect: next.shader_effect } : {}),
+        } : { enabled: false, ...(makoProfile?.shaders_enabled ? { shaders_enabled: false } : {}) };
         const before = storedMako;
         const saved = await saveMakoProfile(appid, liveAppid, patch, isNonSteam, reclaim, reclaim);
         restartCheck.current = next && gameRunning ? { before, saved } : null;
@@ -44291,8 +44848,9 @@ const FrameGenRow = ({ anrSettings = [], appid, liveAppid, isNonSteam, gameRunni
     const enableLossless = async (ready) => {
         if (!ready?.installed)
             setStatus(await installLsfg());
+        const settings = ready?.saved_profiles?.[appid] ?? { multiplier: 2, flow_scale: 0.75, flow_manual: false, performance: true };
         await transitionFrameGen([
-            { apply: () => saveLsfg({ multiplier: 2, flow_scale: 0.75, flow_manual: false, performance: true }), restore: () => saveLsfg(profile) },
+            { apply: () => saveLsfg(settings), restore: () => saveLsfg(profile) },
             ...retireOther("lsfg"),
         ]);
         onOptiscaler("off", null);
@@ -44372,7 +44930,7 @@ const FrameGenRow = ({ anrSettings = [], appid, liveAppid, isNonSteam, gameRunni
     const makoCanStart = !!mako?.supported && (startEngine === 5 || !!mako.dll) && mako.reason !== "mako_identity_ambiguous" && (!!makoProfile || !installedRoute || !!onApplyOptiscaler);
     const lsfgUnavailable = current === "lsfg" && !!status?.unavailable;
     const needBranch = current === "lsfg" && !!status && !status.arm && status.lossless && !status.dll;
-    const foreignBackup = !!status && !status.foreign && !!status.foreign_backup;
+    const foreignBackup = !!status?.foreign_backup || !!status?.pending_clear?.length;
     const showControls = !!mako || !!offer.own || !!installedRoute || offer.options.length > 0 || !!profile || !!status?.foreign || foreignBackup || needBranch || lsfgUnavailable;
     const optionLabel = (label, icon) => (SP_JSX.jsxs("span", { ref: showFrameGenIcon, style: { display: "inline-flex", alignItems: "center", gap: theme.space.xs }, children: [SP_JSX.jsx("span", { "aria-hidden": true, style: { display: "inline-flex", width: 16, flexShrink: 0 }, children: icon }), SP_JSX.jsx("span", { children: label })] }));
     const options = [
@@ -44390,7 +44948,7 @@ const FrameGenRow = ({ anrSettings = [], appid, liveAppid, isNonSteam, gameRunni
             setStatus(restored);
         }) }));
     return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [showControls && SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.xs }, children: [SP_JSX.jsx(Label, { children: t("up.fg.title") }), options.length > 1 && (SP_JSX.jsx("div", { ref: picker, children: SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:fg`, ready: status !== null, label: t("up.fg.title"), value: current, disabled: blocked, onChange: (pick) => void choose(pick), options: options, badge: current === "optiscaler" ? SP_JSX.jsx(ExperimentalBadge, { children: t("up.fg.experimental") })
-                                : fgAddonRoute(current) ? SP_JSX.jsx(ExperimentalBadge, { children: t("up.fg.beta") }) : undefined }) })), isMako && selectedActive && makoProfile && SP_JSX.jsx(MakoControls, { appid: appid, duo: duo, showHdr: !!mako?.display_hdr, profile: makoProfile, disabled: blocked, onChange: (next) => void run(() => saveMako(next, true)) }), isMako && mako?.reason === "mako_identity_ambiguous" && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.mako.identity") }), current === "mako" && !mako?.dll && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.mako.requirement") }), isMako && mako && !mako.supported && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.mako.unsupported") }), current === "lsfg" && profile && (SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:multiplier`, showLabel: true, label: t("up.lsfg.multiplier"), value: String(profile.multiplier), disabled: blocked || lsfgNeedsRepair || !!status?.foreign, options: MULTIPLIERS.map((m) => ({ value: String(m), label: `×${m}` })), onChange: (m) => void run(() => saveLsfg({ ...profile, multiplier: Number(m) })) }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:flow`, showLabel: true, label: t("up.lsfg.flow"), value: flowMode(profile), disabled: blocked || lsfgNeedsRepair || !!status?.foreign, options: FLOW_MODES.map((mode) => ({ value: mode, label: t(`up.lsfg.flow.${mode}`) })), onChange: (mode) => void run(() => saveLsfg(mode === "manual"
+                                : fgAddonRoute(current) ? SP_JSX.jsx(ExperimentalBadge, { children: t("up.fg.beta") }) : undefined }) })), isMako && selectedActive && makoProfile && SP_JSX.jsx(MakoControls, { appid: appid, duo: duo, showHdr: !!mako?.display_hdr, shadersSupported: !!mako?.supported && /^5\.(?:[5-9]|[1-9]\d+)\./.test(mako.v5?.version ?? ""), shaderInstallBlocked: gameRunning, profile: makoProfile, disabled: blocked, onChange: (next) => void run(() => saveMako(next, true)) }), isMako && mako?.reason === "mako_identity_ambiguous" && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.mako.identity") }), current === "mako" && !mako?.dll && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.mako.requirement") }), isMako && mako && !mako.supported && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.mako.unsupported") }), current === "lsfg" && profile && (SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:multiplier`, showLabel: true, label: t("up.lsfg.multiplier"), value: String(profile.multiplier), disabled: blocked || lsfgNeedsRepair || !!status?.foreign, options: MULTIPLIERS.map((m) => ({ value: String(m), label: `×${m}` })), onChange: (m) => void run(() => saveLsfg({ ...profile, multiplier: Number(m) })) }), SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:flow`, showLabel: true, label: t("up.lsfg.flow"), value: flowMode(profile), disabled: blocked || lsfgNeedsRepair || !!status?.foreign, options: FLOW_MODES.map((mode) => ({ value: mode, label: t(`up.lsfg.flow.${mode}`) })), onChange: (mode) => void run(() => saveLsfg(mode === "manual"
                                     ? { ...profile, flow_manual: true, flow_scale: profile.manual_scale ?? profile.flow_scale }
                                     : { ...profile, flow_manual: false, flow_scale: FLOW_PRESETS[mode], manual_scale: flowMode(profile) === "manual" ? profile.flow_scale : profile.manual_scale })) }), flowMode(profile) === "manual" && SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(FlowScale, { appid: appid, value: profile.flow_scale, disabled: blocked || lsfgNeedsRepair || !!status?.foreign, onCommit: (flowScale) => void run(() => saveLsfg({ ...profile, flow_manual: true, flow_scale: flowScale, manual_scale: flowScale })) }), SP_JSX.jsx(Note, { children: t("up.lsfg.flowScaleHint") })] }), SP_JSX.jsx(ListRow, { label: t("up.lsfg.light"), caption: t("up.lsfg.lightHint"), on: profile.performance, disabled: blocked || lsfgNeedsRepair || !!status?.foreign, onPress: () => void run(() => saveLsfg({ ...profile, performance: !profile.performance })) })] })), xemfg && SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(PickerButton, { duo: duo, controlId: `${appid}:xemfg`, showLabel: true, label: t("up.lsfg.multiplier"), value: String(fgMultiplier), disabled: blocked || optiscalerDisabled || gameRunning, options: [2, 3, 4].map((value) => ({ value: String(value), label: `×${value}` })), onChange: (value) => {
                                     const multiplier = Number(value);
@@ -44410,19 +44968,27 @@ const FrameGenRow = ({ anrSettings = [], appid, liveAppid, isNonSteam, gameRunni
                                         await startMako(startEngine);
                                         setSelection(startEngine === 5 ? "mako5" : "mako");
                                         focusFirstIn(picker.current);
-                                    }, true) }) })] })), lsfgUnavailable && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.lsfg.armNoLayer") }), current === "lsfg" && status?.foreign && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuArrowLeftRight, { size: 16 }), children: t("up.lsfg.foreign") }), SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.lsfg.adopt"), busy: busy, disabled: disabled || !status.dll, onPress: () => void run(async () => { const adopted = await adoptForeignLsfg(); setStatus(adopted); }) }) })] })), showUpdate && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: enginePhase === "updating" ? t("up.engine.downloading", { name: updateName }) : t("up.engine.update", { name: updateName }), busy: enginePhase === "updating", disabled: disabled || busy || enginePhase !== null, onPress: () => void updateEngine() }) })), (current !== "off" || !!profile || !!makoProfile || !!installedRoute) && !(current === "lsfg" && status?.foreign) && !(isMako && !makoProfile && makoLeftover.leftover) && (SP_JSX.jsx(ActionButton$1, { label: enginePhase && !(showUpdate && enginePhase === "updating") ? t(`up.engine.${enginePhase}`) : activating ? t("up.activating") : t(action, { name: isMako ? makoNames[current] : current === "off" && makoPick ? makoNames[makoPick] : current === "lsfg" || (current === "off" && profile) ? "Lossless Scaling" : t(`up.fg.pick.${current === "off" ? installedRoute ?? "optiscaler" : current}`) }), busy: busy || (enginePhase !== null && !(showUpdate && enginePhase === "updating")), disabled: disabled || enginePhase !== null || modFgNeedsInstall || modFgGameRunning || (isMako ? (!selectedActive && (!mako?.supported || (makoEngine === 4 && !mako.dll) || mako.reason === "mako_identity_ambiguous" || (!makoProfile && !!installedRoute && !onApplyOptiscaler))) : current === "lsfg" ? (lsfgUnavailable || !profile && (!status?.dll || (!!installedRoute && !onApplyOptiscaler))) : !(current === "off" && (profile || makoProfile) && !installedRoute) && (!onApplyOptiscaler || optiscalerDisabled)), onPress: () => void applySelection() })), current === "mako" && mako?.dll && !mako.notice_dismissed && (SP_JSX.jsx(NoticeCard, { icon: SP_JSX.jsx(GiPlasticDuck, { size: 16 }), tone: theme.color.accent, title: t("up.mako.notice.title"), description: t("up.mako.notice.body"), dismissLabel: t("up.mako.notice.dismiss"), onDismiss: () => void dismissMakoNotice().then(setMako).catch(() => { }) })), current === "lsfg" && !status?.arm && branch?.supported && branch.available && branch.selected !== null && branch.selected !== "lsfg-vk" && (SP_JSX.jsx(ActionButton$1, { label: t("up.lsfg.switchBranch"), busy: busy, disabled: disabled, onPress: () => void run(async () => {
+                                    }, true) }) })] })), lsfgUnavailable && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t("up.lsfg.armNoLayer") }), current === "lsfg" && status?.foreign && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuArrowLeftRight, { size: 16 }), children: t("up.lsfg.foreign") }), !status.foreign_backup && SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.lsfg.adopt"), busy: busy, disabled: disabled || !status.dll, onPress: () => void run(async () => { const adopted = await adoptForeignLsfg(); setStatus(adopted); }) }) })] })), showUpdate && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: enginePhase === "updating" ? t("up.engine.downloading", { name: updateName }) : t("up.engine.update", { name: updateName }), busy: enginePhase === "updating", disabled: disabled || busy || enginePhase !== null, onPress: () => void updateEngine() }) })), (current !== "off" || !!profile || !!makoProfile || !!installedRoute) && !(current === "lsfg" && status?.foreign) && !(isMako && !makoProfile && makoLeftover.leftover) && (SP_JSX.jsx(ActionButton$1, { label: enginePhase && !(showUpdate && enginePhase === "updating") ? t(`up.engine.${enginePhase}`) : activating ? t("up.activating") : t(action, { name: isMako ? makoNames[current] : current === "off" && makoPick ? makoNames[makoPick] : current === "lsfg" || (current === "off" && profile) ? "Lossless Scaling" : t(`up.fg.pick.${current === "off" ? installedRoute ?? "optiscaler" : current}`) }), busy: busy || (enginePhase !== null && !(showUpdate && enginePhase === "updating")), disabled: disabled || enginePhase !== null || modFgNeedsInstall || modFgGameRunning || (isMako ? (!selectedActive && (!mako?.supported || (makoEngine === 4 && !mako.dll) || mako.reason === "mako_identity_ambiguous" || (!makoProfile && !!installedRoute && !onApplyOptiscaler))) : current === "lsfg" ? (lsfgUnavailable || !profile && (!status?.dll || (!!installedRoute && !onApplyOptiscaler))) : !(current === "off" && (profile || makoProfile) && !installedRoute) && (!onApplyOptiscaler || optiscalerDisabled)), onPress: () => void applySelection() })), current === "mako" && mako?.dll && !mako.notice_dismissed && (SP_JSX.jsx(NoticeCard, { icon: SP_JSX.jsx(GiPlasticDuck, { size: 16 }), tone: theme.color.accent, title: t("up.mako.notice.title"), description: t("up.mako.notice.body"), dismissLabel: t("up.mako.notice.dismiss"), onDismiss: () => void dismissMakoNotice().then(setMako).catch(() => { }) })), current === "lsfg" && !status?.arm && branch?.supported && branch.available && branch.selected !== null && branch.selected !== "lsfg-vk" && (SP_JSX.jsx(ActionButton$1, { label: t("up.lsfg.switchBranch"), busy: busy, disabled: disabled, onPress: () => void run(async () => {
                             const next = await switchLosslessBranch(15000, branchAbort.current?.signal);
                             setBranch(next);
                             setMessage({ key: "up.lsfg.branchChanged" });
                         }) })), (needBranch || (current === "lsfg" && !status?.arm && branch?.selected !== null && branch?.selected !== undefined && branch.selected !== "lsfg-vk")) && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), children: t(branch?.selected === "lsfg-vk" ? "up.lsfg.branchWaiting" : "up.lsfg.needBranch") }), message && SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.warn }, children: t(message.key, message.params) })] }), renderAdvanced?.(restore)] }));
 };
 async function clearLsfgLaunch(appids) {
+    let failed = false;
     for (const id of appids) {
         const live = Number(id);
-        const result = await applyManagedLaunch(id, live, "lsfg", {}, { isNonSteam: live > 0x7fffffff });
-        if (!result.ok)
-            throw new Error("launch_failed");
+        try {
+            const result = await applyManagedLaunch(id, live, "lsfg", {}, { isNonSteam: live > 0x7fffffff });
+            if (!result.ok || result.pending || !await confirmLsfgClear(id))
+                failed = true;
+        }
+        catch {
+            failed = true;
+        }
     }
+    if (failed)
+        throw new Error("launch_failed");
 }
 
 function showScalerIcon(element) {
@@ -44730,6 +45296,11 @@ var catalog = {
 	menuName: "AMD FSR 2.0",
 	requiresDx12Config: true,
 	profiles: {
+		steam_deck_oled: {
+			gpu: "rdna2",
+			build: "fsr-4.1.2-beta",
+			model: "lite"
+		},
 		steam_machine: {
 			gpu: "rdna3",
 			build: "fsr-4.1.1",
@@ -44747,9 +45318,15 @@ var catalog = {
 },
 	"1245620": {
 	name: "Elden Ring",
-	modRelease: "erss-fg-4.14.1",
 	profiles: {
+		legion_go_s: {
+			modRelease: "erss-6.2.0",
+			gpu: "rdna3",
+			build: "fsr-4.1.2-beta",
+			model: "lite"
+		},
 		steam_machine: {
+			modRelease: "erss-fg-4.14.1",
 			gpu: "rdna3",
 			build: "fsr-4.1.2-beta",
 			model: "lite"
@@ -44852,6 +45429,11 @@ var catalog = {
 		},
 		steam_machine: {
 			gpu: "rdna3",
+			build: "fsr-4.1.2-beta",
+			model: "lite"
+		},
+		windows: {
+			gpu: "rdna35",
 			build: "fsr-4.1.2-beta",
 			model: "lite"
 		}
@@ -45165,9 +45747,14 @@ const MOD_WATCH = "mod";
 // Steam may rename a completed duplicate back over the original path.
 const fileKey = ({ path, modified }) => `${path}\0${modified ?? ""}`;
 let watch$1 = null;
-let pressed = 0;
+let generation = 0;
 const reinstall$1 = new Set();
 const listeners$8 = new Set();
+function updateImportAction(appid, ready, modRequired) {
+    if (watch$1?.appid === appid && watch$1.dependency !== "eclipse") {
+        watch$1.ready = watch$1.dependency === MOD_WATCH && !modRequired ? undefined : ready;
+    }
+}
 // Steam's browser closes the QAM and unmounts the cards: how a wait failed has to outlive them.
 const failures = new Map();
 const watchFailure = (appid, dependency) => failures.get(`${appid}:${dependency}`) ?? null;
@@ -45207,6 +45794,7 @@ function takePendingReinstall(appid) {
     return reinstall$1.delete(appid);
 }
 function cancelUserFileWatch() {
+    generation++;
     const current = stop();
     if (current)
         emit({ type: "stopped", appid: current.appid, dependency: current.dependency });
@@ -45244,16 +45832,18 @@ async function tick() {
         }
         catch (error) {
             const code = upscalerErrorCode(error);
-            // An install is running: the next tick tries again.
-            if (code === "busy")
+            if (watch$1 !== current || code === "busy")
                 return;
-            if (watch$1 === current)
-                stop();
+            stop();
             emit({ type: "failed", appid: current.appid, dependency: current.dependency, code, path: fresh.path });
             return;
         }
-        if (watch$1 === current)
-            stop();
+        if (watch$1 !== current) {
+            emit({ type: "refresh", appid: current.appid, dependency: null });
+            return;
+        }
+        stop();
+        current.ready?.(detail);
         if (detail.install && current.dependency !== "eclipse")
             reinstall$1.add(current.appid);
         emit({ type: "adopted", appid: current.appid, dependency: current.dependency, detail });
@@ -45266,40 +45856,39 @@ async function tick() {
     }
 }
 /** Opens the file's download page in Steam's browser and picks the archive up as soon as it lands in Downloads. */
-async function startWatch(appid, dependency, url, list, adopt) {
+async function startWatch(appid, dependency, url, list, adopt, ready) {
     cancelUserFileWatch();
-    const press = ++pressed;
+    const press = generation;
     let known;
     try {
         known = new Set((await list()).map(fileKey));
     }
     catch (error) {
-        if (press === pressed)
+        if (press === generation)
             emit({ type: "failed", appid, dependency, code: upscalerErrorCode(error) });
         return;
     }
-    // A later press owns the watch.
-    if (press !== pressed)
+    if (press !== generation)
         return;
-    watch$1 = { appid, dependency, known, sizes: new Map(), until: Date.now() + LIMIT_MS, timer: setInterval(() => void tick(), POLL_MS$b), busy: false, list, adopt };
+    watch$1 = { appid, dependency, known, sizes: new Map(), until: Date.now() + LIMIT_MS, timer: setInterval(() => void tick(), POLL_MS$b), busy: false, list, adopt, ready };
     emit({ type: "watching", appid, dependency });
     // Steam's browser closes the QAM: the game page comes back with the panel.
     holdPage();
     DFL.Navigation.NavigateToExternalWeb(url);
 }
-function downloadUserFile(appid, file) {
-    return startWatch(appid, file.id, file.download_url ?? file.page_url, async () => (await getUpscalerUserFileCandidates(file.id)).candidates, (path) => addUpscalerUserFile(appid, file.id, path));
+function downloadUserFile(appid, file, ready) {
+    return startWatch(appid, file.id, file.download_url ?? file.page_url, async () => (await getUpscalerUserFileCandidates(file.id)).candidates, (path) => addUpscalerUserFile(appid, file.id, path), ready);
 }
 /** Opens the mod's download page in Steam's browser and adds the archive once it lands in Downloads. */
-function downloadMod(appid, url) {
-    return startWatch(appid, MOD_WATCH, url, async () => (await getUpscalerModCandidates(appid)).candidates, (path) => addUpscalerMod(appid, path));
+function downloadMod(appid, url, ready) {
+    return startWatch(appid, MOD_WATCH, url, async () => (await getUpscalerModCandidates(appid)).candidates, (path) => addUpscalerMod(appid, path), ready);
 }
 function downloadEclipse(appid, url) {
     const filename = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
     const nexus = /^\d+$/.test(filename) ? new RegExp(`[- ]${filename}[- ]`) : null;
     return startWatch(appid, "eclipse", url, async () => (await getUpscalerModCandidates(appid)).candidates.filter(candidate => nexus
         ? nexus.test(candidate.filename)
-        : candidate.filename.replace(/ \(\d+\)(?=\.(7z|zip|rar)$)/i, "") === filename), (path) => setEclipseMod(appid, path));
+        : candidate.filename.replace(/ \(\d+\)(?=\.(7z|zip|rar)$)/i, "") === filename), (path) => changeEclipse(appid, path));
 }
 
 const PROGRESS_MS = 2000;
@@ -45328,17 +45917,9 @@ onUserFileWatch((event) => {
         lockedArchive.delete(event.appid);
     }
 });
-const errorKey = (code) => code === "busy" ? "up.error.busy"
-    : code === "watch_expired" ? "up.error.watch_expired"
-        : code === "mod_password" ? "up.error.mod_password"
-            : code === "mod_password_wrong" ? "up.error.mod_password_wrong"
-                : code === "mod_conflict" ? "up.error.mod_conflict"
-                    : code === "mod_layout" ? "up.error.mod_layout"
-                        : code === "mod_unsafe_archive" || code === "mod_too_large" || code === "mod_too_many_files" ? "up.error.mod_unsafe"
-                            : "up.error.mod_unreadable";
 /** A mod the user brings for this game, installed beside the exe with OptiScaler. Games the wiki says need one get the
  *  card with Download and Choose file; any other game gets a single row to add one. */
-const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetail, onApply }) => {
+const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetail, onApply, ready }) => {
     const { t } = useI18n();
     const [folder, setFolder] = SP_REACT.useState(null);
     const [busy, setBusy] = SP_REACT.useState(false);
@@ -45395,7 +45976,10 @@ const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetai
         setBusy(true);
         setError(null);
         try {
-            onDetail(await action());
+            const detail = await action();
+            onDetail(detail);
+            if (path)
+                ready?.(detail);
             setLocked(null);
             setPassword("");
         }
@@ -45423,7 +46007,7 @@ const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetai
     const off = disabled || busy;
     const present = mod && !mod.removed ? mod : null;
     if (!needed && !mod) {
-        return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(ListRow, { label: t("up.mod.add"), chevron: true, disabled: off, busy: busy, onPress: () => void pick() }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(errorKey(error)) })] }));
+        return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(ListRow, { label: t("up.mod.add"), chevron: true, disabled: off, busy: busy, onPress: () => void pick() }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(modErrorKey(error)) })] }));
     }
     const state = mod?.removed ? t("up.mod.state.removing")
         : !present ? t("up.userFile.missing")
@@ -45435,7 +46019,7 @@ const ModFile = ({ appid, mod, needed, name, download, disabled = false, onDetai
     return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(ListRow, { first: true, label: name ? t("up.mod.named", { name }) : t("up.mod.title"), detail: state, caption: caption, busy: busy }), lockedCard && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { style: { padding: `${theme.space.xs}px ${theme.space.md}px` }, children: SP_JSX.jsx(DFL.TextField, { label: t("up.mod.password"), bIsPassword: true, value: password, onChange: (event) => setPassword(event.target.value), onKeyDown: (event) => { if (event.key === "Enter" && password && !off)
                                         void adopt(locked, password); }, style: { background: theme.color.surfaceRaised, color: theme.color.textPrimary, caretColor: theme.color.textPrimary } }) }), SP_JSX.jsx(ListRow, { label: t("up.mod.usePassword"), disabled: off || !password, onPress: () => void adopt(locked, password) }), SP_JSX.jsx(ListRow, { label: t("up.cancel"), disabled: busy, onPress: () => { setLocked(null); setPassword(""); setError(null); } })] })), !lockedCard && mod && !mod.applied && onApply && SP_JSX.jsx(ListRow, { label: t("up.mod.apply"), disabled: off, onPress: onApply }), !lockedCard && !present && (waiting
                         ? SP_JSX.jsx(ListRow, { label: t("up.userFile.waiting"), caption: received !== null ? t("up.mod.downloading", { size: (received / 1048576).toFixed(1) }) : t("up.mod.waitingCaption"), spinner: true, detail: t("up.cancel"), onPress: cancelUserFileWatch })
-                        : download && SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: off, onPress: () => void downloadMod(appid, download) })), !lockedCard && SP_JSX.jsx(ListRow, { label: t(present ? "up.userFile.change" : "up.userFile.choose"), chevron: true, disabled: off, onPress: () => void pick() }), present && SP_JSX.jsx(ListRow, { danger: true, label: t("up.userFile.remove"), disabled: off, onPress: () => void run(() => removeUpscalerMod(appid)) })] }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(errorKey(error)) })] }));
+                        : download && SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: off, onPress: () => void downloadMod(appid, download, ready) })), !lockedCard && SP_JSX.jsx(ListRow, { label: t(present ? "up.userFile.change" : "up.userFile.choose"), chevron: true, disabled: off, onPress: () => void pick() }), present && SP_JSX.jsx(ListRow, { danger: true, label: t("up.userFile.remove"), disabled: off, onPress: () => void run(() => removeUpscalerMod(appid)) })] }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(modErrorKey(error)) })] }));
 };
 const modDownload = (detail) => detail.mod_download ?? (detail.recipe_info?.page ? WIKI_PAGE + encodeURI(detail.recipe_info.page) : null);
 
@@ -45443,8 +46027,8 @@ const shortPage = (url) => url.replace(/^https:\/\/(www\.)?/, "");
 const failureKey = (code) => code === "user_file_wrong" || code === "watch_expired" ? `up.error.${code}` : "up.error.user_file_unreadable";
 /** Files only the user can download, right under the upscaler: what is missing, which version is in, and where the
  *  file already in Downloads can be picked up with one press. */
-const UserFiles = ({ appid, files, disabled = false, onDetail }) => (SP_JSX.jsx(SP_JSX.Fragment, { children: files.map((file) => SP_JSX.jsx(UserFileCard, { appid: appid, file: file, disabled: disabled, onDetail: onDetail }, file.id)) }));
-const UserFileCard = ({ appid, file, disabled, onDetail }) => {
+const UserFiles = ({ appid, files, disabled = false, onDetail, ready }) => (SP_JSX.jsx(SP_JSX.Fragment, { children: files.map((file) => SP_JSX.jsx(UserFileCard, { appid: appid, file: file, disabled: disabled, onDetail: onDetail, ready: ready }, file.id)) }));
+const UserFileCard = ({ appid, file, disabled, onDetail, ready }) => {
     const { t } = useI18n();
     const [folder, setFolder] = SP_REACT.useState(null);
     const [found, setFound] = SP_REACT.useState([]);
@@ -45491,7 +46075,13 @@ const UserFileCard = ({ appid, file, disabled, onDetail }) => {
             setBusy(false);
         }
     };
-    const adopt = (path) => run(() => addUpscalerUserFile(appid, file.id, path));
+    const adopt = (path) => run(async () => {
+        if (watchingFor(appid, file.id))
+            cancelUserFileWatch();
+        const detail = await addUpscalerUserFile(appid, file.id, path);
+        ready?.(detail);
+        return detail;
+    });
     const pick = async () => {
         const path = await pickUserFile(folder, true);
         if (path)
@@ -45512,7 +46102,7 @@ const UserFileCard = ({ appid, file, disabled, onDetail }) => {
     const offered = missing ? found : found.filter((candidate) => candidate.filename !== file.filename).slice(0, 1);
     return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(ListRow, { first: true, label: name, detail: status, caption: caption, wrapTitle: skyrim, busy: busy }), offered.map((candidate) => (SP_JSX.jsx(ListRow, { label: t("up.userFile.use", { name: candidate.filename }), caption: candidate.version ?? undefined, disabled: disabled || busy, onPress: () => void adopt(candidate.path) }, candidate.path))), waiting
                         ? SP_JSX.jsx(ListRow, { label: t("up.userFile.waiting"), caption: t("up.userFile.waitingCaption"), spinner: true, detail: t("up.cancel"), onPress: cancelUserFileWatch })
-                        : file.state !== "ready" && SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: disabled || busy, onPress: () => void downloadUserFile(appid, file) }), SP_JSX.jsx(ListRow, { label: t(missing ? "up.userFile.choose" : "up.userFile.change"), chevron: true, disabled: disabled || busy, onPress: () => void pick() }), !missing && (SP_JSX.jsx(ListRow, { danger: true, label: t("up.userFile.remove"), disabled: disabled || busy, onPress: () => void run(() => removeUpscalerUserFile(appid, file.id)) }))] }), error && SP_JSX.jsx(Note, { tone: "warn", children: error })] }));
+                        : file.state !== "ready" && SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: disabled || busy, onPress: () => void downloadUserFile(appid, file, ready) }), SP_JSX.jsx(ListRow, { label: t(missing ? "up.userFile.choose" : "up.userFile.change"), chevron: true, disabled: disabled || busy, onPress: () => void pick() }), !missing && (SP_JSX.jsx(ListRow, { danger: true, label: t("up.userFile.remove"), disabled: disabled || busy, onPress: () => void run(() => removeUpscalerUserFile(appid, file.id)) }))] }), error && SP_JSX.jsx(Note, { tone: "warn", children: error })] }));
 };
 
 function EclipseMod({ appid, mod, disabled, onDetail }) {
@@ -45532,20 +46122,19 @@ function EclipseMod({ appid, mod, disabled, onDetail }) {
         }
     }), [appid, onDetail]);
     const pick = async () => {
-        if (waiting)
-            cancelUserFileWatch();
         const { folder } = await getUpscalerModCandidates(appid);
         const path = await pickUserFile(folder);
-        return path ? setEclipseMod(appid, path) : null;
+        return path ? changeEclipse(appid, path) : null;
     };
-    const change = async (enable) => {
+    const change = async (action) => {
         if (pendingGamePicks.has(appid))
             return;
         setBusy(true);
         setError(null);
-        const selection = enable ? pick() : setEclipseMod(appid, null);
-        if (enable)
-            pendingGamePicks.set(appid, selection);
+        if (watchingFor(appid, "eclipse"))
+            cancelUserFileWatch();
+        const selection = action === "pick" ? pick() : changeEclipse(appid, action);
+        pendingGamePicks.set(appid, selection);
         try {
             const next = await selection;
             if (!next)
@@ -45555,19 +46144,22 @@ function EclipseMod({ appid, mod, disabled, onDetail }) {
             setExpanded(false);
         }
         catch (failure) {
+            if (action === "download")
+                setExpanded(true);
             setError(upscalerErrorCode(failure));
         }
         finally {
-            if (enable)
-                pendingGamePicks.delete(appid);
+            pendingGamePicks.delete(appid);
             setBusy(false);
         }
     };
     const inactive = mod.state === "off";
-    return SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(ListRow, { first: true, label: t(inactive ? "up.eclipse.enable" : "up.eclipse.disable"), on: !inactive, disabled: disabled || busy, busy: busy, caption: mod.state === "changed" ? t("up.eclipse.changed") : inactive && mod.older ? t("up.eclipse.older") : undefined, onPress: () => inactive ? setExpanded(!expanded) : void change(false) }), inactive && (expanded || waiting) && SP_JSX.jsxs(SP_JSX.Fragment, { children: [waiting
+    const name = appid === "2186680" ? "EnhancedGraphics 2.2" : standaloneName(appid);
+    const label = name ? t(inactive ? "up.activate" : "up.deactivate", { name })
+        : t(inactive ? "up.eclipse.enable" : "up.eclipse.disable");
+    return SP_JSX.jsxs(ListCard, { children: [SP_JSX.jsx(ListRow, { first: true, label: label, on: !inactive, disabled: disabled || busy, busy: busy, caption: mod.state === "changed" ? t("up.eclipse.changed") : inactive && mod.older ? t("up.eclipse.older") : undefined, onPress: () => inactive && !mod.direct ? setExpanded(!expanded) : void change(inactive ? "download" : null) }), inactive && (expanded || waiting) && SP_JSX.jsxs(SP_JSX.Fragment, { children: [waiting
                         ? SP_JSX.jsx(ListRow, { label: t("up.userFile.waiting"), detail: t("up.cancel"), spinner: true, onPress: cancelUserFileWatch })
-                        : SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: disabled || busy, onPress: () => void downloadEclipse(appid, mod.url) }), SP_JSX.jsx(ListRow, { label: t("up.userFile.choose"), chevron: true, disabled: disabled || busy, onPress: () => void change(true) })] }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(error === "game_running" ? "up.engine.gameRunning" : error === "busy" ? "up.error.busy"
-                    : error === "updating" ? "up.error.updating" : error === "watch_expired" ? "up.error.watch_expired" : "up.eclipse.failed") })] });
+                        : SP_JSX.jsx(ListRow, { label: t("up.userFile.download"), chevron: true, disabled: disabled || busy, onPress: () => void downloadEclipse(appid, mod.url) }), SP_JSX.jsx(ListRow, { label: t("up.userFile.choose"), chevron: true, disabled: disabled || busy, onPress: () => void change("pick") })] }), error && SP_JSX.jsx(Note, { tone: "warn", children: t(modErrorKey(error, "eclipse")) })] });
 }
 
 async function replaceForeignInstallation(adopt, install, start, refresh) {
@@ -45994,6 +46586,8 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     const [foreignBusy, setForeignBusy] = SP_REACT.useState(false);
     const foreignPending = SP_REACT.useRef(false);
     const [compat, setCompat] = SP_REACT.useState(null);
+    const [compatPriority, setCompatPriority] = SP_REACT.useState();
+    const [protonBusy, setProtonBusy] = SP_REACT.useState(false);
     const [launchTools, setLaunchTools] = SP_REACT.useState(null);
     SP_REACT.useEffect(() => {
         let generation = 0;
@@ -46004,6 +46598,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
                     return;
                 const launch = details?.launch ?? "";
                 setCompat(details?.compatName ?? "");
+                setCompatPriority(details?.compatPriority);
                 setReshadeRedirected(!!getEnv(parse$2(launch, steamAppid), "RESHADE_BASE_PATH_OVERRIDE"));
                 setLaunchTools({ appid: game.liveAppid, names: configuredLaunchTools(launch, steamAppid) });
             }).catch(() => undefined);
@@ -46025,6 +46620,28 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     const [compareClosed, setCompareClosed] = SP_REACT.useState(false);
     const runningGame = useRunningGame();
     const gameRunning = runningGame?.liveAppid === game.liveAppid;
+    const testedProton = detail?.tested_proton;
+    const resetProton = compatPriority === 250 && !!compat && assignedProton(game.liveAppid) === compat;
+    const protonTool = resetProton ? compat : testedProton?.available && compat && compat !== testedProton.tool &&
+        compatPriority != null && compatPriority < 250 ? testedProton.tool : null;
+    const switchProton = async () => {
+        if (!protonTool || gameRunning || protonBusy)
+            return;
+        setProtonBusy(true);
+        try {
+            const after = await changeTestedProton(game.liveAppid, protonTool, resetProton);
+            const current = after ?? await readAppDetails(game.liveAppid);
+            setCompat(current?.compatName ?? "");
+            setCompatPriority(current?.compatPriority);
+            setMessage(after ? null : t("up.proton.error"));
+        }
+        catch {
+            setMessage(t("up.proton.error"));
+        }
+        finally {
+            setProtonBusy(false);
+        }
+    };
     SP_REACT.useEffect(() => {
         if (!gameRunning && savedForNextLaunch.has(appid)) {
             savedForNextLaunch.delete(appid);
@@ -46056,7 +46673,8 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
                 setChoice(request);
             else if (next.install && !keepDraft.current && !(background && hasLocalChoice.current)) {
                 hasLocalChoice.current = false;
-                setChoice(restoredChoice(next.install.build, next.install.options, overview.builds, next.preferred ?? overview.preferred));
+                const repair = overview.builds.find(b => b.id === next.install?.repair_build && b.available);
+                setChoice(restoredChoice(repair?.id ?? next.install.build, next.install.options, overview.builds, next.preferred ?? overview.preferred));
             }
             if (!background)
                 keepDraft.current = false;
@@ -46073,6 +46691,10 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     }, [load]);
     SP_REACT.useEffect(() => onAutoRepairFinished((repairedAppid) => {
         if (repairedAppid === appid && mounted.current)
+            void load(true);
+    }), [appid, load]);
+    SP_REACT.useEffect(() => onUserFileWatch(event => {
+        if (event.appid === appid && event.type === "refresh")
             void load(true);
     }), [appid, load]);
     const [wikiUpdating, setWikiUpdating] = SP_REACT.useState(false);
@@ -46142,7 +46764,9 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     const nativeVulkanAvailable = !!solution?.vulkan_native_available;
     const nativeVulkan = !!choice.vulkan_native && nativeVulkanAvailable;
     const nativeVulkanChanged = !!install?.options.vulkan_native !== nativeVulkan;
-    const qualityMode = qualityControl(detail, solution, sameBuild);
+    const enhancedGraphics = appid === "2186680" && detail?.eclipse?.state === "active";
+    const modQuality = enhancedGraphics && install?.options.quality == null;
+    const qualityMode = modQuality ? { mode: "game" } : qualityControl(detail, solution, sameBuild);
     const qualityChanged = qualityMode.mode === "panel" && install?.options.quality !== choice.quality;
     const modelChanged = (install?.options.model ?? builds.find((build) => build.id === install?.build)?.models?.[0] ?? null)
         !== (choice.model ?? builds.find((build) => build.id === choice.build)?.models?.[0] ?? null);
@@ -46168,7 +46792,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     const { optiscaler_release, ...scalerOptions } = choice;
     const scalerChoice = {
         ...scalerOptions,
-        ...(detail?.recipe_info?.game_fsr_mako ? { quality: null } : {}),
+        ...(detail?.recipe_info?.game_fsr_mako || modQuality ? { quality: null } : {}),
         vulkan_native: nativeVulkan || undefined,
         fg: install?.options.fg ?? "off",
         fg_route: install?.options.fg_route ?? null,
@@ -46515,6 +47139,7 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     const coming = builds.filter((b) => !b.available && b.supported);
     const preferredBuild = builds.find((b) => b.id === preferred && b.available && b.supported);
     const runs = badgeLabel(installedBuild, install?.options.model, install?.build ?? "", install?.configured_version ?? undefined).full;
+    const deactivate = SP_JSX.jsx(ActionButton$1, { label: t("up.deactivate", { name: runs }), disabled: blocked || gameRunning, onPress: () => start(() => uninstallUpscaler(appid)) });
     const scaler = install ? runs : detail?.analysis.foreign_identity?.engine === "helixsr" ? "HelixSR" : null;
     const launchNames = detail && launchTools?.appid === game.liveAppid ? launchTools.names : [];
     const combination = [...new Set(scaler ? [scaler, ...launchNames] : launchNames)];
@@ -46532,17 +47157,32 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
     const installedEngine = installedBuild?.engine ?? "optiscaler";
     const selectedEngine = selected?.engine ?? "optiscaler";
     const optiscalerRecipe = !spatial && !pendingModel && !externalHelix && selectedEngine === "optiscaler";
+    const finishImport = (next) => {
+        if (install || next.install || blocked || gameRunning || running || !optiscalerRecipe || !selected?.available
+            || !selected.supported || buildBlocker(selected, inputs, protonEnv) || !next.analysis.target
+            || next.updating || next.analysis.foreign || pendingInstall(appid) || next.skyrim_upscaling?.install_ready === false
+            || next.recipe_info?.user_files?.some(file => file.state !== "ready"))
+            return;
+        const request = selectedInstallChoice();
+        if (appid === "2186680")
+            request.quality = null;
+        void start(() => interactiveInstall(request));
+    };
+    SP_REACT.useEffect(() => {
+        if (detail)
+            updateImportAction(appid, finishImport, !!detail.recipe_info?.needs.includes("mod"));
+    });
     const modCard = !!detail && !detail.native && ((!spatial && selectedEngine === "optiscaler" && !detail.recipe_info?.user_files?.length) || !!detail.mod);
     const gameFsrMako = optiscalerRecipe && detail?.recipe_info?.game_fsr_mako;
     const recommendedInputKey = solution ? solution.recommended_input : detail?.recipe_info?.recommended_input;
     const scalerSeenWorking = sameBuild && (status === "active" || (playing && live.active));
     // Locked quality already names the input to pick, right under the selector.
     const inputHintShown = !scalerSeenWorking && qualityMode.mode !== "locked";
-    // Luma hands OptiScaler its DLSS input itself; these games have no such option in their menus.
-    const lumaInput = !!detail?.recipe_info?.luma_detected || !!detail?.recipe_info?.automatic?.includes("Luma");
+    // Bridges supply an internal input that isn't selectable in the game's menu.
+    const bridgeInput = !!detail?.recipe_info?.luma_detected || detail?.recipe_info?.automatic?.some(name => name === "Luma" || name === "MHW-FSR" || name === "DigimonDLSS");
     const activationInput = guidance && detail && selected && !install && !running && !spatial && !pendingModel && !externalHelix && inputHintShown && !gameFsrMako
         ? detectedGameInput(guidance, detail, selected) : null;
-    const recommendedInput = !guidance?.menuName && optiscalerRecipe && !detail?.native && recommendedInputKey && inputHintShown && !lumaInput && !gameFsrMako
+    const recommendedInput = !guidance?.menuName && optiscalerRecipe && !detail?.native && recommendedInputKey && inputHintShown && !bridgeInput && !gameFsrMako
         ? INPUT_NAMES[recommendedInputKey] : null;
     const notice = detail && !detail.native && needsManualGameConfig(detail) ? gameNotice(detail.identity?.steam_appid ?? appid) : null;
     const strain = detail && !detail.native && !spatial ? steamMachineStrain(overview.device, gameOutputHeight(detail?.history ?? [], overview.display), selected, choice.quality) : null;
@@ -46562,14 +47202,21 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
         qualityChanged && t("up.change.quality", { from: qualityName(install.options.quality), to: qualityName(choice.quality) }),
         modelChanged && !!installedBuild?.models?.length && !!selectedModels?.length && t("up.change.model", { from: t(`up.model.${install.options.model ?? installedBuild.models[0]}`), to: t(`up.model.${choice.model ?? selectedModels?.[0] ?? "lite"}`) }),
     ].filter((line) => !!line);
-    const subtitle = !detail ? null
+    const standalone = detail?.eclipse && detail.eclipse.state !== "off" ? standaloneName(appid) : null;
+    const modState = detail && !detail.native && !detail.updating ? detail.eclipse?.state ?? "off" : null;
+    SP_REACT.useEffect(() => {
+        if (!modState || running || gameRunning || foreignBusy)
+            return;
+        void recoverEclipse(appid, modState).catch(() => setMessage(t("up.error.mod_launch_conflict")));
+    }, [appid, modState, running, gameRunning, foreignBusy, t]);
+    const subtitle = !detail || standalone ? null
         : detail.native ? null
             : playing ? t("up.sub.playing")
                 : install ? (fallback?.observed ?? runs)
                     : detail.analysis.foreign ? externalHelix ? "" : t("up.sub.foreign")
                         : uses.length ? t(preferredBuild ? "up.sub.usesBetter" : "up.sub.uses", { name: uses.join(", ") })
                             : null;
-    return (SP_JSX.jsxs(DFL.Focusable, { style: { display: "flex", flexDirection: "column", gap: theme.space.sm }, children: [!borrowedBack && SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(CompactBackAction, { onBack: onBack, label: t("up.back") }) }), SP_JSX.jsxs("div", { style: { display: "flex", gap: theme.space.md, alignItems: "center", animation: "pdc-up-in 200ms ease" }, "data-pdc-up-motion": true, children: [SP_JSX.jsx(GameCover, { urls: game.coverUrls, name: game.name, width: 48 }), SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }, children: [SP_JSX.jsx("div", { style: { fontWeight: 700, fontSize: theme.font.body + 1, lineHeight: 1.2, color: theme.color.textPrimary }, children: game.name }), subtitle && SP_JSX.jsx("span", { style: { fontSize: theme.font.caption + 1, color: theme.color.textMuted }, children: subtitle })] })] }), detail ? (SP_JSX.jsxs("div", { style: { ...theme.card, padding: `${theme.space.md}px`, display: "flex", flexDirection: "column", gap: 6 }, children: [spatialInstalled && (spatial || !install) ? (SP_JSX.jsx(StatusLine, { title: t("up.state.installed", { name: "Mako" }) })) : detail.native ? (SP_JSX.jsx(StatusLine, { title: t("up.native.title"), sub: t("up.native") })) : playing ? (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.md }, children: [SP_JSX.jsxs("div", { style: { flex: 1, display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }, children: [SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(StatusIcon, { status: fallback ? "loaded" : status }), title: fallback ? fallbackLine(fallback, t) : optiProfile ?? runs, sub: fallback ? t(`up.fallback.reason.${fallback.reason}`) : undefined, tone: fallback ? "warn" : undefined }), live.render !== null && live.output !== null && (SP_JSX.jsx("span", { style: { fontSize: theme.font.caption + 2, color: theme.color.textMuted, fontVariantNumeric: "tabular-nums" }, children: t("up.res.arrow", { from: live.render, to: live.output }) }))] }), SP_JSX.jsxs("div", { style: {
+    return (SP_JSX.jsxs(DFL.Focusable, { style: { display: "flex", flexDirection: "column", gap: theme.space.sm }, children: [!borrowedBack && SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(CompactBackAction, { onBack: onBack, label: t("up.back") }) }), SP_JSX.jsxs("div", { style: { display: "flex", gap: theme.space.md, alignItems: "center", animation: "pdc-up-in 200ms ease" }, "data-pdc-up-motion": true, children: [SP_JSX.jsx(GameCover, { urls: game.coverUrls, name: game.name, width: 48 }), SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }, children: [SP_JSX.jsx("div", { style: { fontWeight: 700, fontSize: theme.font.body + 1, lineHeight: 1.2, color: theme.color.textPrimary }, children: game.name }), subtitle && SP_JSX.jsx("span", { style: { fontSize: theme.font.caption + 1, color: theme.color.textMuted }, children: subtitle })] })] }), detail ? (SP_JSX.jsxs("div", { style: { ...theme.card, padding: `${theme.space.md}px`, display: "flex", flexDirection: "column", gap: 6 }, children: [standalone ? (SP_JSX.jsx(StatusLine, { title: detail.eclipse?.state === "changed" ? t("up.eclipse.changed") : t("up.state.installed", { name: standalone }) })) : spatialInstalled && (spatial || !install) ? (SP_JSX.jsx(StatusLine, { title: t("up.state.installed", { name: "Mako" }) })) : detail.native ? (SP_JSX.jsx(StatusLine, { title: t("up.native.title"), sub: t("up.native") })) : playing ? (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.md }, children: [SP_JSX.jsxs("div", { style: { flex: 1, display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }, children: [SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(StatusIcon, { status: fallback ? "loaded" : status }), title: fallback ? fallbackLine(fallback, t) : optiProfile ?? runs, sub: fallback ? t(`up.fallback.reason.${fallback.reason}`) : undefined, tone: fallback ? "warn" : undefined }), live.render !== null && live.output !== null && (SP_JSX.jsx("span", { style: { fontSize: theme.font.caption + 2, color: theme.color.textMuted, fontVariantNumeric: "tabular-nums" }, children: t("up.res.arrow", { from: live.render, to: live.output }) }))] }), SP_JSX.jsxs("div", { style: {
                                     display: "flex", flexDirection: "column", alignItems: "center", minWidth: 64, padding: `6px ${theme.space.md}px`,
                                     borderRadius: theme.shape.container, background: "rgba(255,255,255,0.06)",
                                 }, children: [SP_JSX.jsx("span", { style: { fontSize: 24, lineHeight: 1, fontWeight: 700, color: theme.color.textPrimary, fontVariantNumeric: "tabular-nums" }, children: live.fps === null ? "–" : Math.round(live.fps) }), SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted, letterSpacing: 0.6, marginTop: 2 }, children: t("up.live.fps") })] })] })) : install ? (SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(StatusIcon, { status: fallback ? "loaded" : status }), title: fallback ? fallbackLine(fallback, t) : status === "active" ? t("up.state.working", { name: optiProfile ? "OptiScaler" : runs }) : status === "broken" ? t("up.status.broken") : t("up.state.installed", { name: runs }), sub: fallback ? t(`up.fallback.reason.${fallback.reason}`) : status === "active" && render && output
@@ -46578,13 +47225,17 @@ const GameView = ({ game, overview, onBack, onChanged, draft }) => {
                                 ? t("up.status.dll_not_run") : status === "loaded" && avoidedFile
                                 ? t("up.userFile.avoid", { version: avoidedFile.installed_version ?? "", recommended: avoidedFile.version })
                                 : status === "loaded" && missingMod
-                                    ? t("up.status.loadedNeedsMod") : t(`up.status.${status}`), tone: status === "broken" ? "danger" : status === "loaded" || fallback ? "warn" : undefined })) : detail.analysis.foreign ? (SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(LuArrowLeftRight, { size: 17 }), title: detail.analysis.foreign_identity?.engine === "helixsr" ? `HelixSR${detail.analysis.foreign_identity.variant === "unknown" ? "" : ` ${detail.analysis.foreign_identity.variant.toUpperCase()}`}` : t("up.foreign.title"), sub: detail.analysis.foreign_identity?.engine === "helixsr" ? t("up.helix.foreign", { name: "HelixSR" }) : t("up.foreign.body") })) : (SP_JSX.jsx(StatusLine, { title: t("up.state.none") })), detail.auto_correction?.state === "exhausted" && SP_JSX.jsx(Note, { tone: "warn", children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkanExhausted" : "up.autoCorrection.exhausted") }), (detail.auto_correction?.state === "testing" || detail.auto_correction?.state === "applied") && (SP_JSX.jsx(Note, { children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkan" : "up.autoCorrection.release") })), install && status !== "broken" && detail.auto_repair_attempt?.result === "success" && SP_JSX.jsx(Note, { children: t("up.autoRepair.success") }), !detail.native && !externalHelix && SP_JSX.jsx(ModelPicker, { onPendingChoice: setPendingModel, gpu: overview.gpu, duo: duo, appid: appid, spatial: spatial, onSpatial: selectSpatial, builds: builds, choice: choice, inputs: inputs, protonEnv: protonEnv, dllTargets: detail.analysis.dll_targets, disabled: running || foreignBusy, onChange: changeChoice, testedDefault: tested }), detail.eclipse && SP_JSX.jsx(EclipseMod, { appid: appid, mod: detail.eclipse, onDetail: setDetail, disabled: running || foreignBusy || gameRunning || !!detail.updating }, appid), !detail.native && !spatial && selectedEngine === "optiscaler" && !!detail.recipe_info?.user_files?.length && (SP_JSX.jsx(UserFiles, { appid: appid, files: detail.recipe_info.user_files, disabled: running || foreignBusy, onDetail: (next) => { if (next.install)
-                            markPendingReinstall(appid); setDetail(next); } })), modCard && (SP_JSX.jsx(ModFile, { appid: appid, mod: detail.mod ?? null, needed: !!detail.recipe_info?.needs.includes("mod"), name: wikiModName(detail.recipe_info?.page), download: modDownload(detail), disabled: running || foreignBusy || gameRunning, onDetail: (next) => { if (next.install && !next.mod?.applied)
-                            markPendingReinstall(appid); setDetail(next); }, onApply: install ? reinstall : undefined })), (detail.native || externalHelix) && SP_JSX.jsx(ListRow, { label: "Mako", chevron: true, disabled: running || foreignBusy, onPress: () => selectSpatial(!spatial) }), wikiUpdating && (SP_JSX.jsxs("span", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx(Spinner, { size: 10 }), " ", t("up.wiki.updating")] })), detail.launcher && SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t(`up.launcher.${detail.launcher}`) }), detail.shortcut && !detail.native && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx("span", { style: { flex: 1 }, children: detail.identity?.steam_appid
+                                    ? t("up.status.loadedNeedsMod") : t(`up.status.${status}`), tone: status === "broken" ? "danger" : status === "loaded" || fallback ? "warn" : undefined })) : detail.analysis.foreign ? (SP_JSX.jsx(StatusLine, { icon: SP_JSX.jsx(LuArrowLeftRight, { size: 17 }), title: detail.analysis.foreign_identity?.engine === "helixsr" ? `HelixSR${detail.analysis.foreign_identity.variant === "unknown" ? "" : ` ${detail.analysis.foreign_identity.variant.toUpperCase()}`}` : t("up.foreign.title"), sub: detail.analysis.foreign_identity?.engine === "helixsr" ? t("up.helix.foreign", { name: "HelixSR" }) : t("up.foreign.body") })) : (SP_JSX.jsx(StatusLine, { title: t("up.state.none") })), testedProton && SP_JSX.jsx(Note, { children: t("up.proton.tested", { version: testedProton.label }) }), protonTool && !gameRunning && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t(resetProton ? "up.proton.reset" : "up.proton.apply"), disabled: running || !!detail.updating || protonBusy, busy: protonBusy, onPress: () => void switchProton() }) })), detail.auto_correction?.state === "exhausted" && SP_JSX.jsx(Note, { tone: "warn", children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkanExhausted" : "up.autoCorrection.exhausted") }), (detail.auto_correction?.state === "testing" || detail.auto_correction?.state === "applied") && (SP_JSX.jsx(Note, { children: t(detail.auto_correction.reason === "vulkan_textures" ? "up.autoCorrection.vulkan" : "up.autoCorrection.release") })), install && status !== "broken" && detail.auto_repair_attempt?.result === "success" && SP_JSX.jsx(Note, { children: t("up.autoRepair.success") }), !standalone && !detail.native && !externalHelix && SP_JSX.jsx(ModelPicker, { onPendingChoice: setPendingModel, gpu: overview.gpu, duo: duo, appid: appid, spatial: spatial, onSpatial: selectSpatial, builds: builds, choice: choice, inputs: inputs, protonEnv: protonEnv, dllTargets: detail.analysis.dll_targets, disabled: running || foreignBusy, onChange: changeChoice, testedDefault: tested }), detail.eclipse && SP_JSX.jsx(EclipseMod, { appid: appid, mod: detail.eclipse, onDetail: next => {
+                            setDetail(next);
+                            if (appid === "2186680" && next.eclipse?.state === "active")
+                                finishImport(next);
+                        }, disabled: running || foreignBusy || gameRunning || !!detail.updating || (!!standaloneName(appid) && !!install && !standalone) }, appid), !detail.native && !spatial && selectedEngine === "optiscaler" && !!detail.recipe_info?.user_files?.length && (SP_JSX.jsx(UserFiles, { appid: appid, files: detail.recipe_info.user_files, disabled: running || foreignBusy, ready: finishImport, onDetail: (next) => { if (next.install)
+                            markPendingReinstall(appid); setDetail(next); } })), !standalone && modCard && (SP_JSX.jsx(ModFile, { appid: appid, mod: detail.mod ?? null, needed: !!detail.recipe_info?.needs.includes("mod"), name: wikiModName(detail.recipe_info?.page), download: modDownload(detail), disabled: running || foreignBusy || gameRunning, onDetail: (next) => { if (next.install && !next.mod?.applied)
+                            markPendingReinstall(appid); setDetail(next); }, ready: detail.recipe_info?.needs.includes("mod") ? finishImport : undefined, onApply: install ? reinstall : undefined })), (detail.native || externalHelix) && SP_JSX.jsx(ListRow, { label: "Mako", chevron: true, disabled: running || foreignBusy, onPress: () => selectSpatial(!spatial) }), wikiUpdating && (SP_JSX.jsxs("span", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx(Spinner, { size: 10 }), " ", t("up.wiki.updating")] })), detail.launcher && SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t(`up.launcher.${detail.launcher}`) }), detail.shortcut && !detail.native && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx("span", { style: { flex: 1 }, children: detail.identity?.steam_appid
                                     ? t("up.identity.known", { name: detail.identity.name ?? String(detail.identity.steam_appid) })
-                                    : t("up.identity.unknown") }), SP_JSX.jsx("span", { style: { width: 92 }, children: SP_JSX.jsx(ActionButton$1, { label: t("up.identity.change"), onPress: () => openIdentityModal(appid, detail.identity?.name ?? game.name, setDetail) }) })] }))] })) : !loadError && SP_JSX.jsx(Skeleton, { height: 64 }), !detail && !loadError && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx(Spinner, { size: 12 }), " ", t("up.detect.analyzing")] })), loadError === "not_installed" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Note, { tone: "warn", children: t("up.error.missingFolder") }), !game.isNonSteam && Number.isInteger(game.liveAppid) && game.liveAppid > 0 && game.liveAppid < 2 ** 31 && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.exe.choose"), disabled: running, onPress: () => void pickExe() }) }))] })), loadError && loadError !== "not_installed" && SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("load.retry"), onPress: () => void load(true) }) }), detail && !detail.native && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [detail.analysis.foreign && detail.analysis.foreign_identity?.engine !== "helixsr" && !install && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.foreign.adopt"), busy: foreignBusy, disabled: running || gameRunning || !selected?.available || !detail.analysis.target || !!detail.updating || !!buildBlocker(selected, detail.analysis.inputs, protonEnv) || (antiCheatApplies && !antiCheatAccepted), onPress: () => void adoptAndInstall() }) })), !detail.analysis.target && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.error.no_exe") }), detail.updating && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(detail.updating === "running" ? "up.error.updating" : "up.error.update_pending") }), detail.analysis.target && uses.length === 0 && !solution?.input_reconciled && !detail.recipe_info?.needs.includes("mod") && !detail.recipe_info?.user_files?.length && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.detect.noinputs") }), detail.recipe_info?.broken && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.broken") }), detail.recipe_info?.needs.filter((need) => !(need === "mod" && (detail.recipe_info?.user_files?.length || modCard))).filter((need) => need !== "luma" || (optiscalerRecipe && !detail.recipe_info?.luma_detected && !automaticLuma)).map((need) => SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(`up.recipe.need.${need}`) }, need)), !spatial && selectedEngine === "optiscaler" && detail.recipe_info?.game_settings?.map((entry) => (SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.gameSetting", entry) }, entry.setting))), !spatial && selectedEngine === "optiscaler" && detail.recipe_info?.quality_on_exit && overview.display && (SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.fullResolution", { size: `${Math.max(...overview.display)}x${Math.min(...overview.display)}` }) })), automaticLuma && SP_JSX.jsx(Note, { children: t("up.recipe.automatic.luma") }), install && optiscalerRecipe && !running && ["missing", "pending"].includes(detail.recipe_info?.windows_components ?? "") && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(detail.recipe_info?.windows_components_error === "prefix_tool_unavailable" ? "up.recipe.windowsComponentsTool" : "up.recipe.windowsComponents") }), SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("load.retry"), disabled: blocked || gameRunning, onPress: reinstall }) })] })), recipeBlocked && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.blocked") }), detail.recipe_info && (SP_JSX.jsx(WikiFacts, { appid: appid, info: detail.recipe_info, installed: !!install, onApplied: () => void load() })), antiCheatApplies && !acceptedBefore && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "danger", children: t("up.error.anti_cheat") }), SP_JSX.jsx(SegmentRow, { value: confirmAntiCheat ? "yes" : null, onChange: () => setConfirmAntiCheat(!confirmAntiCheat), options: [{ value: "yes", label: t("up.error.anti_cheat.confirm") }] })] }))] })), detail && spatial && SP_JSX.jsx(MakoScaling, { appid: appid, liveAppid: game.liveAppid, isNonSteam: game.isNonSteam, testedResolution: tested?.mode === "mako" ? tested.render?.join(" × ") : undefined, disabled: running || foreignBusy || gameRunning || switchingScaler || !!detail.updating, gameRunning: gameRunning, mixed: !install && detail.analysis.foreign, onChanged: () => { void load(); onChanged(); } }, appid), detail && !pendingModel && !spatial && !detail.native && !externalHelix && !replacesFsr && qualityMode.mode !== "game" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Label, { children: t("up.section.quality") }), SP_JSX.jsx(SegmentRow, { compact: true, disabled: qualityMode.mode === "locked", value: choice.quality && QUALITIES.includes(choice.quality) ? choice.quality : null, onChange: (quality) => changeChoice({ ...choice, quality }), options: QUALITIES.map((q) => ({ value: q, label: t(`up.quality.${q}`), caption: height === undefined ? undefined : `${renderHeight(height, q)}p` })) }), qualityMode.mode === "panel" && !detail.recipe_info?.quality_on_exit && SP_JSX.jsx(ListCard, { children: SP_JSX.jsx(ListRow, { first: true, label: t("up.quality.useGame"), caption: t("up.quality.useGameCaption"), on: choice.quality === null, onPress: () => changeChoice({ ...choice, quality: choice.quality === null ? panelQuality.current : null }) }) })] })), detail && !pendingModel && !spatial && !detail.native && !externalHelix && (qualityMode.mode === "game" || replacesFsr) && SP_JSX.jsx(Note, { children: t("up.quality.inGame") }), detail && !pendingModel && !spatial && qualityMode.mode === "locked" && SP_JSX.jsx(Note, { children: t("up.quality.useInput", { input: qualityMode.input }) }), notice && (notice !== "up.notice.rdr2Dx12" || optiscalerRecipe) && (notice === "up.notice.dx11Launch"
-                ? SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuInfo, { size: 16 }), children: t(notice) })
-                : SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(notice) })), strain && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(`up.steamMachine.${strain}`) }), gameFsrMako && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuInfo, { size: 16 }), children: t("up.input.gameFsrMako") }), recommendedInput && notice !== "up.notice.dx11Launch" && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuInfo, { size: 16 }), children: t("up.input.recommended", { input: recommendedInput, name: badgeLabel(selected, choice.model, choice.build).full }) }), detail && !spatial && !detail.native && (installedOptiscaler || detail.analysis.foreign_identity?.engine === "helixsr") && (SP_JSX.jsx(ImageControls, { appid: appid, disabled: running || foreignBusy || (gameRunning && !installedOptiscaler) || switchingScaler || !!detail.updating, gameRunning: gameRunning, revision: JSON.stringify(install?.options ?? null), ref: imageControls, onDirty: setImageDirty, onSavedForNextLaunch: () => setApplied("restart") }, `${appid}:${detail.analysis.target}:${install?.build ?? "foreign"}`)), detail && !detail.native && helix && SP_JSX.jsx(Note, { children: t("up.helix.pick.fsr") }), detail && !detail.native && selected?.engine === "proton" && SP_JSX.jsx(Note, { children: t("up.proton.note") }), detail && !pendingModel && !spatial && !detail.native && !externalHelix && !running && (status === "broken" || dirty || imageDirty || install) && (SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.sm, paddingTop: theme.space.sm, borderTop: `1px solid ${theme.color.hairline}` }, children: status === "broken" ? (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { primary: true, label: t("up.repair"), onPress: reinstall, disabled: blocked }) })) : !install ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [activationInput && SP_JSX.jsx(Note, { children: t("up.input.activate", { input: guidance?.fixedQuality ? activationInput + " (" + t("up.quality.quality") + ")" : activationInput }) }), SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { primary: true, label: t("up.activate", { name: badgeLabel(selected, choice.model, choice.build).full }), onPress: apply, disabled: blocked }) })] })) : dirty || imageDirty ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [dirty && changes.map((line) => (SP_JSX.jsx("span", { style: { fontSize: theme.font.caption + 1, color: theme.color.textMuted, textAlign: "center" }, children: line }, line))), SP_JSX.jsxs(Row$3, { children: [SP_JSX.jsx(ActionButton$1, { label: t("up.discard"), onPress: () => { discard(); imageControls.current?.discard(); } }), SP_JSX.jsx(ActionButton$1, { primary: true, label: t("up.save"), onPress: saveAll, disabled: blocked })] })] })) : (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.deactivate", { name: runs }), disabled: blocked || gameRunning, onPress: () => start(() => uninstallUpscaler(appid)) }) })) })), applied === "now" && !message && SP_JSX.jsx(Note, { children: t("up.live.appliedNow") }), (applied === "restart" || awaitingExit) && !message && gameRunning && (SP_JSX.jsxs(InView, { children: [SP_JSX.jsx(Note, { children: t(awaitingExit ? "up.live.appliedOnExit" : "up.live.appliedNext") }), SP_JSX.jsxs(Row$3, { children: [awaitingExit && SP_JSX.jsx(ActionButton$1, { label: t("up.discard"), onPress: discard }), SP_JSX.jsx(ActionButton$1, { primary: awaitingExit, label: t("up.restart.button"), onPress: askRestart })] })] })), applied === "restarting" && SP_JSX.jsx(Note, { children: t("up.restart.doing") }), detail && playing && !comparing && (SP_JSX.jsx(DuringPlay, { appid: appid, optiscaler: installedOptiscaler, fpsCounter: detail.recipe_info?.fps_counter !== false, fg: installedOptiscaler && install?.options.fg === "on", live: live, onGenerating: setGenerating, focusCompare: compareClosed, onCompareFocused: () => setCompareClosed(false), onCompare: () => { setCompareClosed(false); setComparing(true); } })), detail && install && comparing && (SP_JSX.jsx(CompareView, { appid: appid, gameRunning: gameRunning, onClose: () => { setCompareClosed(true); setComparing(false); } })), detail && (SP_JSX.jsx(FrameGenRow, { duo: duo, disabled: running || foreignBusy, onApplyOptiscaler: applyFrameGeneration, optiscalerDisabled: blocked, appid: appid, liveAppid: game.liveAppid, isNonSteam: game.isNonSteam, gameRunning: gameRunning, recommendedRoutes: solution ? solution.fg_plan?.routes ?? {} : undefined, routes: detail.native || !selectedFgPlan || replacesFsr ? {} : routes, canConfigureModFg: installedOptiscaler, inputs: detail.native || gameFsrMako ? {} : inputs, optiscaler: { fg: choice.fg ?? "off", route }, fgMultiplier: choice.fg_multiplier ?? install?.options.fg_multiplier ?? 2, installedRoute: install?.options.fg === "on" ? install.options.fg_route ?? detail.fg_plan?.route ?? detail.fg_plan?.source ?? "game" : null, gpu: overview.gpu, xemfgAvailable: overview.xemfg_available === true, anrSettings: detail.recipe_info?.anr_settings, onOptiscaler: (fg, fg_route) => changeChoice({ ...choice, fg, fg_route: fg_route ?? choice.fg_route ?? null }), onMultiplier: (fg_multiplier) => changeChoice({ ...choice, fg_multiplier }), onApplyMultiplier: (fg_multiplier) => applyFrameGeneration("on", route, fg_multiplier), renderAdvanced: (restore) => detail.native ? restore && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { role: "separator", style: { borderTop: `1px solid ${theme.color.hairline}`, marginTop: theme.space.md, paddingTop: theme.space.sm } }), SP_JSX.jsx(Fold, { label: t("up.advanced"), open: advanced, onToggle: toggleAdvanced }), advanced && SP_JSX.jsx(ListCard, { children: restore })] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { role: "separator", style: { borderTop: `1px solid ${theme.color.hairline}`, marginTop: theme.space.md, paddingTop: theme.space.sm } }), SP_JSX.jsx(Fold, { label: t("up.advanced"), open: advanced, onToggle: toggleAdvanced }), advanced && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(ListCard, { children: [restore, detail.foreign_backup && !install && !detail.analysis.foreign && (SP_JSX.jsx(ListRow, { label: t("up.foreign.restore"), disabled: foreignBusy || running || gameRunning, onPress: () => void foreignAction(restoreForeignUpscaler) })), playing && installedOptiscaler && detail.recipe_info?.fps_counter !== false && (SP_JSX.jsx(ListRow, { label: t("up.play.fpsStyle"), chevron: true, onPress: () => void nextCounterStyle() })), nativeVulkanAvailable && SP_JSX.jsx(ListRow, { label: t("up.vulkan.native"), caption: t("up.vulkan.native.caption"), on: nativeVulkan, disabled: running || foreignBusy, onPress: () => changeChoice({ ...choice, vulkan_native: !nativeVulkan }) }), installedOptiscaler && !running && SP_JSX.jsx(AdvancedIni, { appid: appid }), SP_JSX.jsx(ListRow, { label: t("up.exe"), detail: detail.analysis.manual && detail.analysis.exe ? detail.analysis.exe.split("/").pop() : t("up.exe.auto"), chevron: true, disabled: running, onPress: () => void pickExe() }), detail.analysis.manual && (SP_JSX.jsx(ListRow, { label: t("up.detect.auto"), disabled: running, onPress: () => void clearExe() })), install && !running && SP_JSX.jsx(ListRow, { label: t("up.verify"), chevron: true, busy: verifying, onPress: () => void check() }), install && !running && (SP_JSX.jsx(ListRow, { danger: true, label: t("up.remove"), caption: t("up.remove.caption"), onPress: () => start(() => uninstallUpscaler(appid)) }))] }), counterStyleFailed && SP_JSX.jsx(Note, { tone: "warn", children: t("up.live.failed") }), (selectedModels?.length ?? 0) > 1 && SP_JSX.jsx(Note, { children: t("up.model.help") }), blockedBuilds.map((b) => (SP_JSX.jsx(Note, { children: t(buildBlocker(b, inputs, protonEnv) === "needsProton" ? "up.proton.needsProton" : "up.helix.needsFsr31", { name: buildLabel(b) }) }, b.id))), coming.map((b) => SP_JSX.jsx(Note, { children: t("up.build.soonLine", { name: buildLabel(b) }) }, b.id)), detail.history.length > 1 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Label, { children: t("up.history") }), [...detail.history].reverse().slice(0, 5).map((entry) => {
+                                    : t("up.identity.unknown") }), SP_JSX.jsx("span", { style: { width: 92 }, children: SP_JSX.jsx(ActionButton$1, { label: t("up.identity.change"), onPress: () => openIdentityModal(appid, detail.identity?.name ?? game.name, setDetail) }) })] }))] })) : !loadError && SP_JSX.jsx(Skeleton, { height: 64 }), !detail && !loadError && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsx(Spinner, { size: 12 }), " ", t("up.detect.analyzing")] })), loadError === "not_installed" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Note, { tone: "warn", children: t("up.error.missingFolder") }), !game.isNonSteam && Number.isInteger(game.liveAppid) && game.liveAppid > 0 && game.liveAppid < 2 ** 31 && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.exe.choose"), disabled: running, onPress: () => void pickExe() }) }))] })), loadError && loadError !== "not_installed" && SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("load.retry"), onPress: () => void load(true) }) }), !standalone && SP_JSX.jsxs(SP_JSX.Fragment, { children: [detail && !detail.native && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [detail.analysis.foreign && detail.analysis.foreign_identity?.engine !== "helixsr" && !install && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.foreign.adopt"), busy: foreignBusy, disabled: running || gameRunning || !selected?.available || !detail.analysis.target || !!detail.updating || !!buildBlocker(selected, detail.analysis.inputs, protonEnv) || (antiCheatApplies && !antiCheatAccepted), onPress: () => void adoptAndInstall() }) })), !detail.analysis.target && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.error.no_exe") }), detail.updating && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(detail.updating === "running" ? "up.error.updating" : "up.error.update_pending") }), detail.analysis.target && !enhancedGraphics && uses.length === 0 && !solution?.input_reconciled && !detail.recipe_info?.needs.includes("mod") && !detail.recipe_info?.user_files?.length && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.detect.noinputs") }), detail.recipe_info?.broken && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.broken") }), detail.recipe_info?.needs.filter((need) => !(need === "mod" && (detail.recipe_info?.user_files?.length || modCard))).filter((need) => need !== "luma" || (optiscalerRecipe && !detail.recipe_info?.luma_detected && !automaticLuma)).map((need) => SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(`up.recipe.need.${need}`) }, need)), !spatial && selectedEngine === "optiscaler" && detail.recipe_info?.game_settings?.map((entry) => (SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.gameSetting", entry) }, entry.setting))), !spatial && selectedEngine === "optiscaler" && detail.recipe_info?.quality_on_exit && overview.display && (SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.fullResolution", { size: `${Math.max(...overview.display)}x${Math.min(...overview.display)}` }) })), automaticLuma && SP_JSX.jsx(Note, { children: t("up.recipe.automatic.luma") }), install && optiscalerRecipe && !running && ["missing", "pending"].includes(detail.recipe_info?.windows_components ?? "") && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(detail.recipe_info?.windows_components_error === "prefix_tool_unavailable" ? "up.recipe.windowsComponentsTool" : "up.recipe.windowsComponents") }), SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("load.retry"), disabled: blocked || gameRunning, onPress: reinstall }) })] })), recipeBlocked && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t("up.recipe.blocked") }), detail.recipe_info && (SP_JSX.jsx(WikiFacts, { appid: appid, info: detail.recipe_info, installed: !!install, onApplied: () => void load() })), antiCheatApplies && !acceptedBefore && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "danger", children: t("up.error.anti_cheat") }), SP_JSX.jsx(SegmentRow, { value: confirmAntiCheat ? "yes" : null, onChange: () => setConfirmAntiCheat(!confirmAntiCheat), options: [{ value: "yes", label: t("up.error.anti_cheat.confirm") }] })] }))] })), detail && spatial && SP_JSX.jsx(MakoScaling, { appid: appid, liveAppid: game.liveAppid, isNonSteam: game.isNonSteam, testedResolution: tested?.mode === "mako" ? tested.render?.join(" × ") : undefined, disabled: running || foreignBusy || gameRunning || switchingScaler || !!detail.updating, gameRunning: gameRunning, mixed: !install && detail.analysis.foreign, onChanged: () => { void load(); onChanged(); } }, appid), detail && !pendingModel && !spatial && !detail.native && !externalHelix && !replacesFsr && qualityMode.mode !== "game" && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Label, { children: t("up.section.quality") }), SP_JSX.jsx(SegmentRow, { compact: true, disabled: qualityMode.mode === "locked", value: choice.quality && QUALITIES.includes(choice.quality) ? choice.quality : null, onChange: (quality) => changeChoice({ ...choice, quality }), options: QUALITIES.map((q) => ({ value: q, label: t(`up.quality.${q}`), caption: height === undefined ? undefined : `${renderHeight(height, q)}p` })) }), qualityMode.mode === "panel" && !detail.recipe_info?.quality_on_exit && SP_JSX.jsx(ListCard, { children: SP_JSX.jsx(ListRow, { first: true, label: t("up.quality.useGame"), caption: t("up.quality.useGameCaption"), on: choice.quality === null, onPress: () => changeChoice({ ...choice, quality: choice.quality === null ? panelQuality.current : null }) }) })] })), detail && !pendingModel && !spatial && !detail.native && !externalHelix && (qualityMode.mode === "game" || replacesFsr) && SP_JSX.jsx(Note, { children: t("up.quality.inGame") }), detail && !pendingModel && !spatial && qualityMode.mode === "locked" && SP_JSX.jsx(Note, { children: t("up.quality.useInput", { input: qualityMode.input }) }), notice && (notice !== "up.notice.rdr2Dx12" || optiscalerRecipe) && (notice === "up.notice.dx11Launch"
+                        ? SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuInfo, { size: 16 }), children: t(notice) })
+                        : SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(notice) })), strain && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuTriangleAlert, { size: 16 }), tone: "warn", children: t(`up.steamMachine.${strain}`) }), gameFsrMako && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuInfo, { size: 16 }), children: t("up.input.gameFsrMako") }), recommendedInput && notice !== "up.notice.dx11Launch" && SP_JSX.jsx(Notice, { icon: SP_JSX.jsx(LuInfo, { size: 16 }), children: t("up.input.recommended", { input: recommendedInput, name: badgeLabel(selected, choice.model, choice.build).full }) }), detail && !spatial && !detail.native && (installedOptiscaler || detail.analysis.foreign_identity?.engine === "helixsr") && (SP_JSX.jsx(ImageControls, { appid: appid, disabled: running || foreignBusy || (gameRunning && !installedOptiscaler) || switchingScaler || !!detail.updating, gameRunning: gameRunning, revision: JSON.stringify(install?.options ?? null), ref: imageControls, onDirty: setImageDirty, onSavedForNextLaunch: () => setApplied("restart") }, `${appid}:${detail.analysis.target}:${install?.build ?? "foreign"}`)), detail && !detail.native && helix && SP_JSX.jsx(Note, { children: t("up.helix.pick.fsr") }), detail && !detail.native && selected?.engine === "proton" && SP_JSX.jsx(Note, { children: t("up.proton.note") }), detail && !pendingModel && !spatial && !detail.native && !externalHelix && !running && (status === "broken" || dirty || imageDirty || install) && (SP_JSX.jsx("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.sm, paddingTop: theme.space.sm, borderTop: `1px solid ${theme.color.hairline}` }, children: status === "broken" || (install?.repair_build && choice.build === install.repair_build) ? (SP_JSX.jsxs(Row$3, { children: [install?.repair_build && deactivate, SP_JSX.jsx(ActionButton$1, { primary: true, label: t("up.repair"), onPress: reinstall, disabled: blocked || gameRunning })] })) : !install ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [activationInput && SP_JSX.jsx(Note, { children: t("up.input.activate", { input: guidance?.fixedQuality ? activationInput + " (" + t("up.quality.quality") + ")" : activationInput }) }), SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { primary: true, label: t("up.activate", { name: badgeLabel(selected, choice.model, choice.build).full }), onPress: apply, disabled: blocked }) })] })) : dirty || imageDirty ? (SP_JSX.jsxs(SP_JSX.Fragment, { children: [dirty && changes.map((line) => (SP_JSX.jsx("span", { style: { fontSize: theme.font.caption + 1, color: theme.color.textMuted, textAlign: "center" }, children: line }, line))), SP_JSX.jsxs(Row$3, { children: [SP_JSX.jsx(ActionButton$1, { label: t("up.discard"), onPress: () => { discard(); imageControls.current?.discard(); } }), SP_JSX.jsx(ActionButton$1, { primary: true, label: t("up.save"), onPress: saveAll, disabled: blocked })] })] })) : (SP_JSX.jsx(Row$3, { children: deactivate })) })), applied === "now" && !message && SP_JSX.jsx(Note, { children: t("up.live.appliedNow") }), (applied === "restart" || awaitingExit) && !message && gameRunning && (SP_JSX.jsxs(InView, { children: [SP_JSX.jsx(Note, { children: t(awaitingExit ? "up.live.appliedOnExit" : "up.live.appliedNext") }), SP_JSX.jsxs(Row$3, { children: [awaitingExit && SP_JSX.jsx(ActionButton$1, { label: t("up.discard"), onPress: discard }), SP_JSX.jsx(ActionButton$1, { primary: awaitingExit, label: t("up.restart.button"), onPress: askRestart })] })] })), applied === "restarting" && SP_JSX.jsx(Note, { children: t("up.restart.doing") }), detail && playing && !comparing && (SP_JSX.jsx(DuringPlay, { appid: appid, optiscaler: installedOptiscaler, fpsCounter: detail.recipe_info?.fps_counter !== false, fg: installedOptiscaler && install?.options.fg === "on", live: live, onGenerating: setGenerating, focusCompare: compareClosed, onCompareFocused: () => setCompareClosed(false), onCompare: () => { setCompareClosed(false); setComparing(true); } })), detail && install && comparing && (SP_JSX.jsx(CompareView, { appid: appid, gameRunning: gameRunning, onClose: () => { setCompareClosed(true); setComparing(false); } }))] }), detail && (!standalone || appid === "12210") && (SP_JSX.jsx(FrameGenRow, { duo: duo, disabled: running || foreignBusy, onApplyOptiscaler: applyFrameGeneration, optiscalerDisabled: blocked || !!standalone, appid: appid, liveAppid: game.liveAppid, isNonSteam: game.isNonSteam, gameRunning: gameRunning, recommendedRoutes: solution ? solution.fg_plan?.routes ?? {} : undefined, routes: detail.native || !selectedFgPlan || replacesFsr ? {} : routes, canConfigureModFg: installedOptiscaler, inputs: detail.native || gameFsrMako ? {} : inputs, optiscaler: { fg: choice.fg ?? "off", route }, fgMultiplier: choice.fg_multiplier ?? install?.options.fg_multiplier ?? 2, installedRoute: install?.options.fg === "on" ? install.options.fg_route ?? detail.fg_plan?.route ?? detail.fg_plan?.source ?? "game" : null, gpu: overview.gpu, xemfgAvailable: overview.xemfg_available === true, anrSettings: detail.recipe_info?.anr_settings, onOptiscaler: (fg, fg_route) => changeChoice({ ...choice, fg, fg_route: fg_route ?? choice.fg_route ?? null }), onMultiplier: (fg_multiplier) => changeChoice({ ...choice, fg_multiplier }), onApplyMultiplier: (fg_multiplier) => applyFrameGeneration("on", route, fg_multiplier), renderAdvanced: (restore) => detail.native ? restore && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { role: "separator", style: { borderTop: `1px solid ${theme.color.hairline}`, marginTop: theme.space.md, paddingTop: theme.space.sm } }), SP_JSX.jsx(Fold, { label: t("up.advanced"), open: advanced, onToggle: toggleAdvanced }), advanced && SP_JSX.jsx(ListCard, { children: restore })] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { role: "separator", style: { borderTop: `1px solid ${theme.color.hairline}`, marginTop: theme.space.md, paddingTop: theme.space.sm } }), SP_JSX.jsx(Fold, { label: t("up.advanced"), open: advanced, onToggle: toggleAdvanced }), advanced && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(ListCard, { children: [restore, detail.foreign_backup && !install && !detail.analysis.foreign && (SP_JSX.jsx(ListRow, { label: t("up.foreign.restore"), disabled: foreignBusy || running || gameRunning, onPress: () => void foreignAction(restoreForeignUpscaler) })), playing && installedOptiscaler && detail.recipe_info?.fps_counter !== false && (SP_JSX.jsx(ListRow, { label: t("up.play.fpsStyle"), chevron: true, onPress: () => void nextCounterStyle() })), nativeVulkanAvailable && SP_JSX.jsx(ListRow, { label: t("up.vulkan.native"), caption: t("up.vulkan.native.caption"), on: nativeVulkan, disabled: running || foreignBusy, onPress: () => changeChoice({ ...choice, vulkan_native: !nativeVulkan }) }), installedOptiscaler && !running && SP_JSX.jsx(AdvancedIni, { appid: appid }), SP_JSX.jsx(ListRow, { label: t("up.exe"), detail: detail.analysis.manual && detail.analysis.exe ? detail.analysis.exe.split("/").pop() : t("up.exe.auto"), chevron: true, disabled: running, onPress: () => void pickExe() }), detail.analysis.manual && (SP_JSX.jsx(ListRow, { label: t("up.detect.auto"), disabled: running, onPress: () => void clearExe() })), install && !running && SP_JSX.jsx(ListRow, { label: t("up.verify"), chevron: true, busy: verifying, onPress: () => void check() }), install && !running && (SP_JSX.jsx(ListRow, { danger: true, label: t("up.remove"), caption: t("up.remove.caption"), onPress: () => start(() => uninstallUpscaler(appid)) }))] }), counterStyleFailed && SP_JSX.jsx(Note, { tone: "warn", children: t("up.live.failed") }), (selectedModels?.length ?? 0) > 1 && SP_JSX.jsx(Note, { children: t("up.model.help") }), blockedBuilds.map((b) => (SP_JSX.jsx(Note, { children: t(buildBlocker(b, inputs, protonEnv) === "needsProton" ? "up.proton.needsProton" : "up.helix.needsFsr31", { name: buildLabel(b) }) }, b.id))), coming.map((b) => SP_JSX.jsx(Note, { children: t("up.build.soonLine", { name: buildLabel(b) }) }, b.id)), detail.history.length > 1 && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(Label, { children: t("up.history") }), [...detail.history].reverse().slice(0, 5).map((entry) => {
                                             const build = builds.find((b) => b.id === entry.build);
                                             return (SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", gap: theme.space.xs, fontSize: theme.font.caption }, children: [SP_JSX.jsx("span", { style: { textDecoration: entry.result === "loaded" ? "line-through" : "none" }, children: build ? buildLabel(build) : entry.build }), SP_JSX.jsx("span", { style: { color: statusColor(entry.result) }, children: t(`up.history.${entry.result}`) })] }, `${entry.at}`));
                                         })] }))] }))] })) })), running && job && SP_JSX.jsx(JobProgress, { job: job }), running && SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.cancel"), onPress: async () => { await cancelUpscalersJob(); } }) }), message && SP_JSX.jsx(InView, { children: SP_JSX.jsx(Note, { tone: "warn", children: message }) }), !running && job?.state === "error" && !job.automatic && job.kind === "install" && RETRYABLE.has(job.error ?? "") && (SP_JSX.jsx(Row$3, { children: SP_JSX.jsx(ActionButton$1, { label: t("up.retry"), onPress: retry }) }))] }));
@@ -48076,12 +48727,10 @@ async function setTdpControlFromSettings(enabled, t) {
 // The JSAUX PIXEL faceplate only fits the Steam Machine.
 const ACCESSORIES_TAB = "accessories";
 const FULLY_MODULAR = new Set(["system", "display", "fans", "mandos"]);
-/** A section the device can't use at all → never list it (shell nor editor).
- *  Controller management isn't offered on the Steam Deck (native gamepad +
- *  Steam Input own it). */
+/** A section the device can't use at all → never list it (shell nor editor). */
 function sectionHiddenOnDevice(device, id) {
-    if (id === "mandos")
-        return !!device && device.key.startsWith("steam_deck");
+    if (id === "mandos" && device?.key.startsWith("steam_deck"))
+        return !device.selective_paddles;
     if (id === ACCESSORIES_TAB)
         return device?.key !== "steam_machine";
     return false;
@@ -57281,6 +57930,34 @@ function useLibraryNavigation(onClose) {
     return { ref: root, onGamepadFocus, onClickCapture, onCancelButton, onGamepadDirection };
 }
 
+/** Steam may replace the portal or the whole body without unmounting Decky's component. */
+function watchFloatingHost(host, view, release) {
+    const doc = host.ownerDocument;
+    const observer = new MutationObserver(repair);
+    let body = null;
+    function repair() {
+        if (doc.body !== body) {
+            observer.disconnect();
+            body = doc.body;
+            observer.observe(doc.documentElement, { childList: true });
+            if (body)
+                observer.observe(body, { childList: true });
+        }
+        if (host.isConnected)
+            return;
+        release();
+        // A newer instance may already own the player.
+        if (body && !doc.getElementById(host.id))
+            body.appendChild(host);
+    }
+    repair();
+    view.addEventListener("pagehide", release);
+    return () => {
+        observer.disconnect();
+        view.removeEventListener("pagehide", release);
+    };
+}
+
 const HOST_ID$1 = "pdc-ambient-floating";
 const PEEK_MS = 6000;
 const DRAG_THRESHOLD_PX$1 = 6;
@@ -57528,10 +58205,13 @@ const FloatingPlayer = ({ recordEvent }) => {
     const hasTrack = !!player?.track;
     SP_REACT.useEffect(() => {
         const doc = surface?.document;
-        if (!doc || !runtime || !hasTrack || libraryOpen)
+        if (!doc || !runtime || !hasTrack || libraryOpen || !qamOpen || !host?.isConnected || keyboardShown)
             return;
-        return onQamLeftEdge(doc, () => runtime.startOverlayControl());
-    }, [surface?.document, runtime, hasTrack, libraryOpen]);
+        return onQamLeftEdge(doc, () => {
+            if (host.isConnected)
+                runtime.startOverlayControl();
+        });
+    }, [surface?.document, runtime, hasTrack, libraryOpen, qamOpen, host, keyboardShown]);
     SP_REACT.useEffect(() => {
         if (!controlling || fullscreen || !runtime)
             return;
@@ -57603,9 +58283,21 @@ const FloatingPlayer = ({ recordEvent }) => {
                 runtime.stopOverlayControl(action.then);
         }
     };
+    const wantsInput = controlling && !libraryOpen && !qamOpen && visible;
+    const canCapture = wantsInput && host?.isConnected && !!viewport && cardHeight > 0;
+    SP_REACT.useEffect(() => {
+        if (!runtime || !view || !host || !hasTrack)
+            return;
+        return watchFloatingHost(host, view, () => {
+            if (!runtime.getSnapshot().overlayControl)
+                return;
+            runtime.stopOverlayControl();
+            recordEvent?.("floating_control_lost", { fullscreen });
+        });
+    }, [hasTrack, host, runtime, view, recordEvent, fullscreen]);
     SP_REACT.useEffect(() => {
         const doc = view?.document;
-        if (!controlling || !doc || libraryOpen)
+        if (!canCapture || !doc)
             return;
         const onKey = (event) => {
             const button = keyToButton(event.key);
@@ -57623,10 +58315,10 @@ const FloatingPlayer = ({ recordEvent }) => {
     SP_REACT.useEffect(() => {
         // The card never holds Steam's focus (over a game or over Home), so its buttons are taken from
         // Steam's input itself once the QAM has closed.
-        if (!controlling || libraryOpen || qamOpen)
+        if (!canCapture)
             return;
         return captureButtons(CONTROL_BUTTONS, (button) => controlHandler.current(button));
-    }, [controlling, qamOpen, libraryOpen, fullscreen]);
+    }, [canCapture]);
     const onPointerDown = (event) => {
         reveal();
         if (docked) {
@@ -64065,6 +64757,14 @@ function buildSections(tabs, components) {
     });
 }
 
+function AdaptiveBrightness() {
+    const { t } = useI18n();
+    const { available, enabled, setEnabled } = useAdaptiveBrightness();
+    if (!available || typeof enabled !== "boolean")
+        return null;
+    return (SP_JSX.jsx(DFL.ToggleField, { label: t("system.adaptiveBrightness"), description: t("system.adaptiveBrightness.desc"), checked: enabled, onChange: setEnabled, bottomSeparator: "none" }));
+}
+
 // Pure helpers for the battery card. Kept free of React/SteamClient so they're
 // unit-testable and the component stays presentational.
 /** Battery fill color by charge level + charging state (charging always reads blue). */
@@ -64137,7 +64837,10 @@ const BatteryCard = ({ state, onSetLimit, onSetFullChargeOnce, hideHealth = fals
         const Icon = percent <= 15 ? LuBatteryLow : LuBatteryFull;
         statusIcon = SP_JSX.jsx(Icon, { size: 13, color: theme.color.textMuted });
     }
-    return (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.sm, overflow: "hidden" }, children: [SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.md }, children: [SP_JSX.jsx(BatteryGlyph, { percent: percent, color: batteryColor(percent, charging), limit: managed && cl.enabled && cl.adjustable ? cl.percent : null }), SP_JSX.jsx("span", { style: { fontSize: theme.font.value, fontWeight: 700, lineHeight: 1, color: theme.color.textPrimary, fontVariantNumeric: "tabular-nums" }, children: b.percent === null ? "—" : `${percent}%` })] }), SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted, whiteSpace: "nowrap" }, children: [statusIcon, " ", statusText] }), !hideHealth && b.health_percent !== null && (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 2 }, children: [SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsxs("span", { style: { display: "inline-flex", alignItems: "center", gap: theme.space.xs }, children: [SP_JSX.jsx(LuHeartPulse, { size: 12 }), " ", t("system.battery.health")] }), SP_JSX.jsxs("span", { style: { color: theme.color.textPrimary, fontWeight: 700, fontVariantNumeric: "tabular-nums" }, children: [b.health_percent, "%"] })] }), SP_JSX.jsx("div", { style: { height: 4, borderRadius: 2, background: theme.color.hairline, overflow: "hidden" }, children: SP_JSX.jsx("div", { style: { height: "100%", width: `${b.health_percent}%`, background: theme.color.ok } }) })] })), !hideHealth && (b.cycle_count !== null || b.energy_full_mwh !== null) && (SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: theme.space.sm }, children: [b.cycle_count !== null && (SP_JSX.jsx(Chip, { icon: SP_JSX.jsx(LuRefreshCw, { size: 11 }), label: t("system.battery.cycles"), value: String(b.cycle_count), grow: 1 })), b.energy_full_mwh !== null && (SP_JSX.jsx(Chip, { icon: SP_JSX.jsx(LuBatteryFull, { size: 11 }), label: t("system.battery.capacity"), grow: 2, value: formatCapacity(b.energy_full_mwh, b.energy_full_design_mwh) }))] })), managed && !hideLimitControl && (SP_JSX.jsxs("div", { style: { borderTop: `1px solid ${theme.color.hairline}`, paddingTop: theme.space.xs }, children: [SP_JSX.jsx(DFL.ToggleField, { label: t("system.battery.limit"), description: t("system.battery.limit.desc"), checked: cl.enabled, onChange: (v) => onSetLimit(v, cl.percent), bottomSeparator: "none" }), cl.enabled && cl.adjustable && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.sm }, children: [SP_JSX.jsx("div", { style: { flex: 1, minWidth: 0 }, children: SP_JSX.jsx(ContainedSlider, { value: cl.percent, min: cl.min, max: cl.max, step: 5, showValue: false, disabled: cl.full_charge_once.active, onChange: (v) => onSetLimit(true, clampThreshold(v, cl.min, cl.max)) }) }), SP_JSX.jsxs("span", { style: { fontSize: theme.font.body, fontWeight: 700, color: theme.color.textPrimary, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" }, children: [cl.percent, "%"] })] })), cl.enabled && !cl.adjustable && cl.applied_percent !== null && (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t("system.battery.limit.fixed", { percent: cl.applied_percent }) })), cl.full_charge_once.available && (SP_JSX.jsx(DFL.ToggleField, { label: t("system.battery.fullOnce.title"), description: t(cl.full_charge_once.status === "failed"
+    return (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: theme.space.sm, overflow: "hidden" }, children: [SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.md }, children: [SP_JSX.jsx(BatteryGlyph, { percent: percent, color: batteryColor(percent, charging), limit: managed && cl.enabled && cl.adjustable ? cl.percent : null }), SP_JSX.jsx("span", { style: { fontSize: theme.font.value, fontWeight: 700, lineHeight: 1, color: theme.color.textPrimary, fontVariantNumeric: "tabular-nums" }, children: b.percent === null ? "—" : `${percent}%` })] }), SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.xs, fontSize: theme.font.caption, color: theme.color.textMuted, whiteSpace: "nowrap" }, children: [statusIcon, " ", statusText] }), !hideHealth && b.health_percent !== null && (SP_JSX.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 2 }, children: [SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", fontSize: theme.font.caption, color: theme.color.textMuted }, children: [SP_JSX.jsxs("span", { style: { display: "inline-flex", alignItems: "center", gap: theme.space.xs }, children: [SP_JSX.jsx(LuHeartPulse, { size: 12 }), " ", t("system.battery.health")] }), SP_JSX.jsxs("span", { style: { color: theme.color.textPrimary, fontWeight: 700, fontVariantNumeric: "tabular-nums" }, children: [b.health_percent, "%"] })] }), SP_JSX.jsx("div", { style: { height: 4, borderRadius: 2, background: theme.color.hairline, overflow: "hidden" }, children: SP_JSX.jsx("div", { style: { height: "100%", width: `${b.health_percent}%`, background: theme.color.ok } }) })] })), !hideHealth && (b.cycle_count !== null || b.energy_full_mwh !== null) && (SP_JSX.jsxs(DFL.Focusable, { "flow-children": "row", style: { display: "flex", gap: theme.space.sm }, children: [b.cycle_count !== null && (SP_JSX.jsx(Chip, { icon: SP_JSX.jsx(LuRefreshCw, { size: 11 }), label: t("system.battery.cycles"), value: String(b.cycle_count), grow: 1 })), b.energy_full_mwh !== null && (SP_JSX.jsx(Chip, { icon: SP_JSX.jsx(LuBatteryFull, { size: 11 }), label: t("system.battery.capacity"), grow: 2, value: formatCapacity(b.energy_full_mwh, b.energy_full_design_mwh) }))] })), cl.limit_unconfirmed && cl.enabled && !hideLimitControl && (SP_JSX.jsx(NoticeRow, { tone: "warn", action: {
+                    label: t("system.battery.limit.forget"),
+                    onPress: () => onSetLimit(false, cl.percent),
+                }, children: t("system.battery.limit.unconfirmed", { percent: cl.percent }) })), managed && !hideLimitControl && (SP_JSX.jsxs("div", { style: { borderTop: `1px solid ${theme.color.hairline}`, paddingTop: theme.space.xs }, children: [SP_JSX.jsx(DFL.ToggleField, { label: t("system.battery.limit"), description: t("system.battery.limit.desc"), checked: cl.enabled, onChange: (v) => onSetLimit(v, cl.percent), bottomSeparator: "none" }), cl.enabled && cl.adjustable && (SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: theme.space.sm }, children: [SP_JSX.jsx("div", { style: { flex: 1, minWidth: 0 }, children: SP_JSX.jsx(ContainedSlider, { value: cl.percent, min: cl.min, max: cl.max, step: 5, showValue: false, disabled: cl.full_charge_once.active, onChange: (v) => onSetLimit(true, clampThreshold(v, cl.min, cl.max)) }) }), SP_JSX.jsxs("span", { style: { fontSize: theme.font.body, fontWeight: 700, color: theme.color.textPrimary, fontVariantNumeric: "tabular-nums", minWidth: 40, textAlign: "right" }, children: [cl.percent, "%"] })] })), cl.enabled && !cl.adjustable && cl.applied_percent !== null && (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t("system.battery.limit.fixed", { percent: cl.applied_percent }) })), cl.full_charge_once.available && (SP_JSX.jsx(DFL.ToggleField, { label: t("system.battery.fullOnce.title"), description: t(cl.full_charge_once.status === "failed"
                             ? "system.battery.fullOnce.failed"
                             : cl.full_charge_once.active
                                 ? "system.battery.fullOnce.active"
@@ -65064,6 +65767,12 @@ function useBattery() {
         pending.current = true;
         if (timer.current)
             clearTimeout(timer.current);
+        if (!enabled) {
+            timer.current = null;
+            pendingLimit.current = null;
+            commitMutation(request, () => setChargeLimit(false, percent));
+            return;
+        }
         pendingLimit.current = { enabled, percent, request };
         timer.current = setTimeout(() => {
             const intent = pendingLimit.current;
@@ -65605,7 +66314,14 @@ function onSteamActivity(next) {
     clearTimeout(debounce);
     debounce = setTimeout(() => setActive(next), next ? WAKE_DEBOUNCE_MS : 0);
 }
-// A brightness the user picks while lit is the level to wake back to.
+// Steam may echo intermediate dimming values. A direct slider change is unambiguous.
+function noteManualBrightness(pct) {
+    if (!enabled || !active || panel || !Number.isFinite(pct))
+        return;
+    wakePct = toPercent(fromPercent(pct));
+    drivenAt = Date.now();
+    recordUiEvent$1("system", "eco_brightness", { wakePct, source: "slider" });
+}
 function onBrightness(fraction) {
     if (enabled && active && !panel && Date.now() - drivenAt > 2000)
         wakePct = toPercent(fraction);
@@ -65636,6 +66352,7 @@ function enable(wake, screenOff) {
     }, POLL_MS$3);
 }
 function disable() {
+    const dark = !active && !cancelCountdown;
     resetActivity();
     exitPending = false;
     enabled = false;
@@ -65651,7 +66368,7 @@ function disable() {
     hideBlackout();
     if (panel)
         setEcoScreen(false).catch(() => { });
-    else
+    else if (dark)
         setBrightness(wakePct);
 }
 // The backend wins over whatever this controller believes, whatever event was missed.
@@ -65854,7 +66571,10 @@ const CpuBlock = () => {
 const BrightnessBlock = () => {
     const { t } = useI18n();
     const brightness = useBrightness();
-    return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(ValueBar, { icon: SP_JSX.jsx(LuSun, { size: 16 }), label: t("system.brightness"), percent: brightness.percent, onChange: brightness.set, disabled: !brightness.supported, loading: brightness.loading, unavailableLabel: t("system.unavailable") }) }));
+    return (SP_JSX.jsxs(DFL.PanelSectionRow, { children: [SP_JSX.jsx(ValueBar, { icon: SP_JSX.jsx(LuSun, { size: 16 }), label: t("system.brightness"), percent: brightness.percent, onChange: (pct) => {
+                    noteManualBrightness(pct);
+                    brightness.set(pct);
+                }, disabled: !brightness.supported, loading: brightness.loading, unavailableLabel: t("system.unavailable") }), brightness.supported && SP_JSX.jsx(AdaptiveBrightness, {})] }));
 };
 const GpuBlock = () => SP_JSX.jsx(GpuClockCard, {});
 const VolumeBlock = () => {
@@ -66280,33 +67000,65 @@ const percentToY = (percent) => geom.height - (percent / 100) * geom.height;
 const FanCurveGraphImpl = ({ points, liveTemp, editable, onChange, stroke, dashed }) => {
     const curveColor = stroke ?? theme.color.accent;
     const svgRef = SP_REACT.useRef(null);
-    const draggingPoint = SP_REACT.useRef(null);
+    const drag = SP_REACT.useRef(null);
     const [activePoint, setActivePoint] = SP_REACT.useState(null);
-    const moveDraggedPoint = (clientX, clientY) => {
-        if (draggingPoint.current === null || !svgRef.current)
+    SP_REACT.useEffect(() => {
+        if (!editable) {
+            drag.current = null;
+            setActivePoint(null);
+        }
+    }, [editable]);
+    const endDrag = (e) => {
+        if (drag.current?.id !== e.pointerId)
+            return;
+        drag.current = null;
+        setActivePoint(null);
+    };
+    const onPointerMove = (e) => {
+        const start = drag.current;
+        if (!editable || !start || start.id !== e.pointerId || !svgRef.current)
+            return;
+        if (!(e.buttons & 1))
+            return endDrag(e);
+        const { index } = start;
+        if (!points[index])
             return;
         const rect = svgRef.current.getBoundingClientRect();
-        // Map screen px -> svg viewBox px (the svg scales to container width), then
-        // strip the left/top margins to get inner-plot coordinates.
+        if (!rect.width || !rect.height)
+            return;
+        // Measure travel from the grab, not the current layout of the scrolling QAM.
         const scaleX = (geom.width + MARGIN.left + MARGIN.right) / rect.width;
         const scaleY = (geom.height + MARGIN.top + MARGIN.bottom) / rect.height;
-        const plotX = (clientX - rect.left) * scaleX - MARGIN.left;
-        const plotY = (clientY - rect.top) * scaleY - MARGIN.top;
-        const dropped = pxToCurve(Math.max(0, Math.min(geom.width, plotX)), Math.max(0, Math.min(geom.height, plotY)), geom);
-        const next = points.map((point, i) => (i === draggingPoint.current ? dropped : point));
-        onChange(clampMonotonic(next));
-    };
-    const startDrag = (index) => (e) => {
-        if (!editable)
+        const { x, y } = curveToPx(start.point, geom);
+        const [temp, pwm] = pxToCurve(x + (e.clientX - start.x) * scaleX, y + (e.clientY - start.y) * scaleY, geom);
+        const prev = points[index - 1];
+        const next = points[index + 1];
+        const lo = prev ? Math.min(start.point[0], prev[0] + 1) : geom.tempMin;
+        const hi = next ? Math.max(start.point[0], next[0] - 1) : geom.tempMax;
+        const moved = [clamp$1(temp, lo, hi), clamp$1(pwm, prev?.[1] ?? 0, next?.[1] ?? geom.pwmMax)];
+        if (points[index][0] === moved[0] && points[index][1] === moved[1])
             return;
-        draggingPoint.current = index;
-        setActivePoint(index);
-        e.target.setPointerCapture?.(e.pointerId);
+        onChange(points.map((point, i) => i === index ? moved : point));
     };
-    const onPointerMove = (e) => moveDraggedPoint(e.clientX, e.clientY);
-    const endDrag = () => {
-        draggingPoint.current = null;
-        setActivePoint(null);
+    const startDrag = (handle) => (e) => {
+        if (!editable || drag.current || e.button !== 0 || !svgRef.current)
+            return;
+        try {
+            svgRef.current.setPointerCapture?.(e.pointerId);
+        }
+        catch {
+            return;
+        }
+        let index = handle;
+        const point = points[index];
+        // The topmost circle of a saved stack is the last one. Free the
+        // leftmost handle first so it can move away from the right edge.
+        if (point[0] > geom.tempMin) {
+            while (index > 0 && points[index - 1][0] === point[0] && points[index - 1][1] === point[1])
+                index--;
+        }
+        drag.current = { id: e.pointerId, index, x: e.clientX, y: e.clientY, point };
+        setActivePoint(index);
     };
     const liveClampedTemp = liveTemp !== null ? Math.max(geom.tempMin, Math.min(geom.tempMax, liveTemp)) : null;
     const liveMarkerX = liveClampedTemp !== null ? tempToX(liveClampedTemp) : null;
@@ -66316,7 +67068,7 @@ const FanCurveGraphImpl = ({ points, liveTemp, editable, onChange, stroke, dashe
     const muted = theme.color.textMuted;
     const dragged = activePoint !== null ? points[activePoint] : null;
     const draggedAt = dragged ? curveToPx(dragged, geom) : null;
-    return (SP_JSX.jsx("svg", { ref: svgRef, viewBox: `0 0 ${geom.width + MARGIN.left + MARGIN.right} ${geom.height + MARGIN.top + MARGIN.bottom}`, style: { width: "100%", touchAction: "none", opacity: editable ? 1 : 0.55 }, onPointerMove: onPointerMove, onPointerUp: endDrag, children: SP_JSX.jsxs("g", { transform: `translate(${MARGIN.left},${MARGIN.top})`, children: [PERCENT_LABELS.map((percent) => {
+    return (SP_JSX.jsx("svg", { ref: svgRef, viewBox: `0 0 ${geom.width + MARGIN.left + MARGIN.right} ${geom.height + MARGIN.top + MARGIN.bottom}`, style: { width: "100%", touchAction: "none", opacity: editable ? 1 : 0.55 }, onPointerMove: onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onLostPointerCapture: endDrag, children: SP_JSX.jsxs("g", { transform: `translate(${MARGIN.left},${MARGIN.top})`, children: [PERCENT_LABELS.map((percent) => {
                     const y = percentToY(percent);
                     return (SP_JSX.jsxs("g", { children: [SP_JSX.jsx("line", { x1: 0, y1: y, x2: geom.width, y2: y, stroke: theme.color.hairline, strokeWidth: 1 }), SP_JSX.jsxs("text", { x: -6, y: y + 3, textAnchor: "end", fontSize: 9, fill: muted, children: [percent, "%"] })] }, `y${percent}`));
                 }), TEMP_LABELS.map((temp) => {
@@ -67075,7 +67827,7 @@ const ManagerBlock = () => {
         return null;
     const manager = config.manager;
     const version = config.manager_version;
-    return (SP_JSX.jsxs(Card, { title: t("mandos.title"), children: [SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "baseline", gap: theme.space.xs }, children: [SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t("mandos.manager.label") }), SP_JSX.jsx("span", { style: { fontSize: theme.font.body, fontWeight: 700, color: theme.color.textPrimary }, children: t(managerLabelKey(manager)) }), version && SP_JSX.jsxs("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: ["v", version] })] }), SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted, marginTop: theme.space.xs, lineHeight: 1.4 }, children: t(managerDescKey(manager)) })] }));
+    return (SP_JSX.jsxs(Card, { title: t("mandos.title"), children: [SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "baseline", gap: theme.space.xs }, children: [SP_JSX.jsx("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: t("mandos.manager.label") }), SP_JSX.jsx("span", { style: { fontSize: theme.font.body, fontWeight: 700, color: theme.color.textPrimary }, children: config.selective ? "Steam Input" : t(managerLabelKey(manager)) }), version && SP_JSX.jsxs("span", { style: { fontSize: theme.font.caption, color: theme.color.textMuted }, children: ["v", version] })] }), SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted, marginTop: theme.space.xs, lineHeight: 1.4 }, children: t(config.selective ? "mandos.desc.selective" : managerDescKey(manager)) })] }));
 };
 const RemapBlock = () => {
     const { t } = useI18n();
@@ -67085,7 +67837,9 @@ const RemapBlock = () => {
     const buttons = config.buttons ?? [];
     const targetGroups = [
         { data: "", label: t("mandos.remap.default") },
-        { label: t("mandos.targets.buttons"), options: (config.gamepad_targets ?? []).map((g) => ({ data: `gp:${g}`, label: prettyTarget(`gp:${g}`) })) },
+        { label: t("mandos.targets.buttons"), options: (config.gamepad_targets ?? []).map((g) => ({
+                data: `gp:${g}`, label: g === "Screenshot" ? t("kiosk.screenshot") : prettyTarget(`gp:${g}`),
+            })) },
         { label: t("mandos.targets.keys"), options: (config.key_targets ?? []).map((k) => ({ data: `key:${k}`, label: prettyTarget(`key:${k}`) })) },
     ];
     return (SP_JSX.jsx(Card, { title: t("mandos.remap.title"), children: buttons.length === 0 ? (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted, lineHeight: 1.4 }, children: t(config.builtin_controls === false
@@ -67094,7 +67848,7 @@ const RemapBlock = () => {
                     ? "mandos.remap.uncalibrated"
                     : config.extra_buttons === false
                         ? "mandos.remap.noextra"
-                        : "mandos.remap.nobuttons") })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { style: { marginBottom: theme.space.sm }, children: SP_JSX.jsx(ProfileSelector, { scope: scope, gameName: game?.name ?? null, hasGameProfile: config.has_game_profile ?? false, globalLabel: t("tdp.scope.global"), inheritHint: t("mandos.inherit"), onScope: onScope }) }), buttons.map((b) => (SP_JSX.jsx(RemapRow, { label: b.label, children: SP_JSX.jsx(DFL.Dropdown, { rgOptions: targetGroups, selectedOption: currentTargetValue(b.target ?? []), strDefaultLabel: t("mandos.remap.default"), onChange: (o) => onSetButton(b.source, o.data) }) }, b.source))), config.unmapped_dropped && (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, marginTop: theme.space.sm, lineHeight: 1.4 }, children: t("mandos.remap.dropped") })), SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted, margin: `${theme.space.sm}px 0`, lineHeight: 1.4 }, children: t("mandos.remap.note") }), SP_JSX.jsxs(DFL.DialogButton, { style: { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: theme.space.xs }, onClick: onReset, children: [SP_JSX.jsx(LuRotateCcw, { size: 14 }), " ", t("mandos.remap.reset")] })] })) }));
+                        : "mandos.remap.nobuttons") })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { style: { marginBottom: theme.space.sm }, children: SP_JSX.jsx(ProfileSelector, { scope: scope, gameName: game?.name ?? null, hasGameProfile: config.has_game_profile ?? false, globalLabel: t("tdp.scope.global"), inheritHint: t("mandos.inherit"), onScope: onScope }) }), buttons.map((b) => (SP_JSX.jsx(RemapRow, { label: b.label, children: SP_JSX.jsx(DFL.Dropdown, { rgOptions: targetGroups, selectedOption: currentTargetValue(b.target ?? []), strDefaultLabel: t("mandos.remap.default"), onChange: (o) => onSetButton(b.source, o.data) }) }, b.source))), (config.unmapped_dropped || config.apply_failed) && (SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.warn, marginTop: theme.space.sm, lineHeight: 1.4 }, children: t(config.apply_failed ? "mandos.remap.failed" : "mandos.remap.dropped") })), SP_JSX.jsx("div", { style: { fontSize: theme.font.caption, color: theme.color.textMuted, margin: `${theme.space.sm}px 0`, lineHeight: 1.4 }, children: t("mandos.remap.note") }), SP_JSX.jsxs(DFL.DialogButton, { style: { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: theme.space.xs }, onClick: onReset, children: [SP_JSX.jsx(LuRotateCcw, { size: 14 }), " ", t("mandos.remap.reset")] })] })) }));
 };
 const SettingsBlock = () => {
     const { t } = useI18n();
@@ -67700,7 +68454,7 @@ const FirmwareModes = ({ modes, active, labels, onPick }) => {
 };
 
 const MODES$1 = ["estable", "auto", "custom"];
-const AdvancedBoost = ({ levels, mode, bounds, ppt = null, biosNoticeAbove = null, onSetMode, onSetLevels, }) => {
+const AdvancedBoost = ({ gamePeak, levels, mode, bounds, ppt = null, biosNoticeAbove = null, onSetMode, onSetLevels, }) => {
     const { t } = useI18n();
     const [open, setOpen] = SP_REACT.useState(false);
     const off2 = offsetOf(levels.pl2, levels.pl1);
@@ -67733,7 +68487,7 @@ const AdvancedBoost = ({ levels, mode, bounds, ppt = null, biosNoticeAbove = nul
             marginTop: theme.space.sm,
             marginBottom: theme.space.card,
             overflow: "hidden",
-        }, children: [SP_JSX.jsxs(DFL.Focusable, { "data-pdc-part": "boost-header", style: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "var(--pdc-boost-gap, 8px)", padding: "var(--pdc-boost-header-padding, 8px)", height: "auto", minWidth: 0, boxSizing: "border-box", cursor: "pointer" }, onActivate: () => setOpen((o) => !o), onClick: () => setOpen((o) => !o), children: [SP_JSX.jsxs("span", { "data-pdc-part": "boost-title", style: { display: "flex", alignItems: "center", gap: theme.space.sm, minWidth: 0 }, children: [SP_JSX.jsx(Chevron, { size: 16, color: theme.color.textMuted }), SP_JSX.jsx("span", { children: t(isDeckPpt ? "tdp.deckPpt.title" : "tdp.boost.title") })] }), SP_JSX.jsxs("span", { "data-pdc-part": "boost-badges", style: { display: "flex", flexWrap: "wrap", gap: theme.space.xs, paddingLeft: 16 + theme.space.sm }, children: [isDeckPpt && SP_JSX.jsx("span", { style: { ...badge, color: theme.color.warn, boxShadow: `inset 0 0 0 1px ${theme.color.warn}` }, children: t("tdp.deckPpt.experimental") }), SP_JSX.jsx("span", { style: badge, children: t(`tdp.boost.mode.${mode}`) })] })] }), open && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { style: { fontSize: "var(--pdc-boost-caption, 12px)", color: theme.color.textMuted, marginTop: theme.space.sm }, children: isDeckPpt ? t("tdp.deckPpt.hint") : t(`tdp.boost.hint.${mode}`) }), SP_JSX.jsx(DFL.Focusable, { "data-pdc-part": "boost-modes", "flow-children": "row", style: { ...segmentGroupStyle, gap: theme.space.sm, marginTop: theme.space.sm }, children: MODES$1.map((m) => (SP_JSX.jsx(DFL.Focusable, { "data-pdc-part": "boost-mode", style: {
+        }, children: [SP_JSX.jsxs(DFL.Focusable, { "data-pdc-part": "boost-header", style: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "var(--pdc-boost-gap, 8px)", padding: "var(--pdc-boost-header-padding, 8px)", height: "auto", minWidth: 0, boxSizing: "border-box", cursor: "pointer" }, onActivate: () => setOpen((o) => !o), onClick: () => setOpen((o) => !o), children: [SP_JSX.jsxs("span", { "data-pdc-part": "boost-title", style: { display: "flex", alignItems: "center", gap: theme.space.sm, minWidth: 0 }, children: [SP_JSX.jsx(Chevron, { size: 16, color: theme.color.textMuted }), SP_JSX.jsx("span", { children: t(isDeckPpt ? "tdp.deckPpt.title" : "tdp.boost.title") })] }), SP_JSX.jsxs("span", { "data-pdc-part": "boost-badges", style: { display: "flex", flexWrap: "wrap", gap: theme.space.xs, paddingLeft: 16 + theme.space.sm }, children: [isDeckPpt && SP_JSX.jsx("span", { style: { ...badge, color: theme.color.warn, boxShadow: `inset 0 0 0 1px ${theme.color.warn}` }, children: t("tdp.deckPpt.experimental") }), SP_JSX.jsx("span", { style: badge, children: t(`tdp.boost.mode.${mode}`) })] })] }), open && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs("div", { style: { fontSize: "var(--pdc-boost-caption, 12px)", color: theme.color.textMuted, marginTop: theme.space.sm }, children: [isDeckPpt ? t("tdp.deckPpt.hint") : t(`tdp.boost.hint.${mode}`), !isDeckPpt && gamePeak && (SP_JSX.jsx("div", { style: { marginTop: theme.space.xs }, children: t("tdp.boost.gamePeak", { watts: gamePeak.watts, pl1: gamePeak.pl1 }) }))] }), SP_JSX.jsx(DFL.Focusable, { "data-pdc-part": "boost-modes", "flow-children": "row", style: { ...segmentGroupStyle, gap: theme.space.sm, marginTop: theme.space.sm }, children: MODES$1.map((m) => (SP_JSX.jsx(DFL.Focusable, { "data-pdc-part": "boost-mode", style: {
                                 ...segmentItemStyle(m === mode),
                                 flex: m === "auto" ? "0.65 1 0" : m === "custom" ? "1.3 1 0" : "1.15 1 0",
                                 minWidth: 0,
@@ -68086,7 +68840,7 @@ const TdpSection = ({ tdp, scope, power, onWatts, onGpuLevel, onSetLevels, onSet
                                         ? t("tdp.target.link")
                                         : levelUnit
                                             ? t("tdp.reset.default.level", { w: resetTarget })
-                                            : t("tdp.reset.default", { w: resetTarget }) }) }))] })), !inFwMode && tdp.supports_advanced && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(AdvancedBoost, { levels: view.levels, mode: view.mode, bounds: { pl2: tdp.level_limits.pl2, pl3: tdp.level_limits.pl3 }, ppt: tdp.ppt, biosNoticeAbove: biosNoticeAbove, onSetLevels: onSetLevels, onSetMode: onSetMode }) })), !inFwMode && tdp.learned.enough && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(TdpSuggestionCard, { learned: tdp.learned, onApply: onApplySuggestion }) }))] })), onReleaseControl && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Focusable, { style: {
+                                            : t("tdp.reset.default", { w: resetTarget }) }) }))] })), !inFwMode && tdp.supports_advanced && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(AdvancedBoost, { gamePeak: power?.game_peak?.appid === tdp.appid ? power?.game_peak : undefined, levels: view.levels, mode: view.mode, bounds: { pl2: tdp.level_limits.pl2, pl3: tdp.level_limits.pl3 }, ppt: tdp.ppt, biosNoticeAbove: biosNoticeAbove, onSetLevels: onSetLevels, onSetMode: onSetMode }) })), !inFwMode && tdp.learned.enough && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(TdpSuggestionCard, { learned: tdp.learned, onApply: onApplySuggestion }) }))] })), onReleaseControl && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Focusable, { style: {
                         display: "flex",
                         justifyContent: "center",
                         padding: "4px 0",
@@ -69504,6 +70258,22 @@ function startCollectionsHeal(getStore, onHealed) {
     return stop;
 }
 
+/** Steam repeats the selection in several menu sections. Never act on a mixed selection. */
+function singleMenuApp(items) {
+    let appid;
+    for (const item of items) {
+        const apps = item?.props?.rgApps;
+        if (apps === undefined)
+            continue;
+        if (!Array.isArray(apps) || apps.length !== 1)
+            return;
+        const id = apps[0]?.appid;
+        if (!Number.isSafeInteger(id) || id <= 0 || (appid !== undefined && id !== appid))
+            return;
+        appid = id;
+    }
+    return appid;
+}
 function replaceMenuItem(items, key, item, before) {
     if (!Array.isArray(items))
         return false;
@@ -69554,14 +70324,23 @@ const isOpeningAppContextMenu = (items) => Array.isArray(items) &&
     !!DFL.findInReactTree(items, (x) => x?.props?.onSelected && x.props.onSelected.toString().includes("launchSource"));
 // Derive the appid from THIS menu's own tree (never a stale value captured when the
 // prototype was first patched); insert nothing if it can't be determined.
-const patchMenuItems = (menuItems) => {
+const patchMenuItems = (menuItems, scoped = false) => {
     try {
-        if (!isOpeningAppContextMenu(menuItems) || !Array.isArray(menuItems))
+        if (!Array.isArray(menuItems))
             return;
         let appid = 0;
-        const parent = menuItems.find((x) => x?._owner?.pendingProps?.overview?.appid);
-        if (parent)
-            appid = parent._owner.pendingProps.overview.appid;
+        if (scoped) {
+            appid = singleMenuApp(menuItems) ?? 0;
+            if (!appid || !DFL.findInReactTree(menuItems, (x) => x?.props?.onSelected?.toString().includes("AppProperties")))
+                return;
+        }
+        else {
+            if (!isOpeningAppContextMenu(menuItems))
+                return;
+            const parent = menuItems.find((x) => x?._owner?.pendingProps?.overview?.appid);
+            if (parent)
+                appid = parent._owner.pendingProps.overview.appid;
+        }
         if (!appid) {
             const foundApp = DFL.findInTree(menuItems, (x) => x?.app?.appid, { walkable: ["props", "children"] });
             if (foundApp)
@@ -69580,6 +70359,29 @@ const patchMenuItems = (menuItems) => {
         /* Steam changed the internal menu shape. */
     }
 };
+// Steam's ES module menu can omit the primary action and has no React owner in production.
+function patchScopedMenu() {
+    const menu = DFL.findVar?.((type) => type?.prototype?.HideIfSubmenu && type.prototype.HideMenu
+        && type.prototype.shouldComponentUpdate && type.prototype.render);
+    if (!menu)
+        return;
+    // MobX replaces render on the instance after the first call; later children arrive through updates.
+    const first = DFL.beforePatch(menu.prototype, "render", function () {
+        patchMenuItems(this.props?.children, true);
+    });
+    try {
+        const update = DFL.afterPatch(menu.prototype, "shouldComponentUpdate", ([next], changed) => {
+            if (changed)
+                patchMenuItems(next?.children, true);
+            return changed;
+        });
+        return { unpatch: () => { first.unpatch(); update.unpatch(); } };
+    }
+    catch {
+        first.unpatch();
+        return;
+    }
+}
 function patchContextMenu(LibraryContextMenu) {
     // Track EVERY patch handle so unpatch() removes them all — the inner prototype
     // patches used to be discarded, leaking callbacks onto Steam's menu prototypes
@@ -69640,12 +70442,10 @@ function findLibraryContextMenu() {
 function installGameContextMenu() {
     try {
         const LibraryContextMenu = findLibraryContextMenu();
-        if (!LibraryContextMenu?.prototype?.render)
-            return () => { };
-        const p = patchContextMenu(LibraryContextMenu);
+        const p = LibraryContextMenu?.prototype?.render ? patchContextMenu(LibraryContextMenu) : patchScopedMenu();
         return () => {
             try {
-                p.unpatch();
+                p?.unpatch();
             }
             catch {
                 /* ignore */
@@ -71213,6 +72013,24 @@ function scopedActions(actions, catalogId, scope) {
 function freezeTheme(theme) {
     return Object.freeze({ ...theme, patches: Object.freeze(theme.patches.map(freezePatch)) });
 }
+// Duo's contextType probe arms Decky's React 19 trampoline. Complete the paired
+// read before a notification can replace React.createElement with a stub.
+function finishDuoProbe() {
+    const host = globalThis;
+    try {
+        if (!host.SP_REACTDOM?.version?.startsWith("19."))
+            return;
+        const renderer = host.DFL?.findModuleExport?.(value => typeof value === "function" && !!Object.getOwnPropertyDescriptor(value, "contextType")?.get
+            && /controller:\s*["']notification["'],\s*method:/.test(Function.prototype.toString.call(value)));
+        if (typeof renderer !== "function")
+            return;
+        const context = Object.getOwnPropertyDescriptor(renderer, "_contextType")?.value;
+        if (context?.appliedCurrentValueHook === true) {
+            Object.getOwnPropertyDescriptor(renderer, "getDerivedStateFromProps")?.get?.call(renderer);
+        }
+    }
+    catch { /* Optional Decky compatibility; never mask a mount failure. */ }
+}
 // What still forces a remount of a runtime that follows its own options: a new version or a section changing hands.
 function runtimeStructure(theme) {
     const sections = theme.patches
@@ -71474,7 +72292,10 @@ class ThemeExtensionRuntimeHost {
                 continue;
             const [descriptor] = matches;
             const key = descriptorKey(descriptor);
-            selections.push({ descriptor, theme, key, fingerprint: `${key}\0${themeFingerprint(theme)}` });
+            // Duo 0.9.0 reads cosmetic options from live CSS variables.
+            const signature = descriptor.catalogId === "hooandee-duo" && descriptor.version === "0.9.0"
+                ? runtimeStructure(theme) : themeFingerprint(theme);
+            selections.push({ descriptor, theme, key, fingerprint: `${key}\0${signature}` });
         }
         // Preserve the updating theme's surface ownership while its runtime is stopped.
         for (const { selection } of this.heldThemes.values()) {
@@ -71639,10 +72460,16 @@ class ThemeExtensionRuntimeHost {
             let themeStop;
             if (extension.abiVersion === 1) {
                 const navigation = this.navigation;
-                themeStop = extension.mount(Object.freeze({
-                    ...sharedContext,
-                    ...(navigation ? { navigation: Object.freeze({ focus: navigation.focus }) } : {}),
-                }));
+                try {
+                    themeStop = extension.mount(Object.freeze({
+                        ...sharedContext,
+                        ...(navigation ? { navigation: Object.freeze({ focus: navigation.focus }) } : {}),
+                    }));
+                }
+                finally {
+                    if (payload.catalogId === "hooandee-duo")
+                        finishDuoProbe();
+                }
             }
             else {
                 if (!this.qam)
@@ -71955,7 +72782,7 @@ function createSteamRuntimeBridge(getSteamDocument, createManager = (doc) => new
             }
             catch {
                 release();
-                return;
+                return false;
             }
             if (nextDocument !== currentDocument) {
                 release();
@@ -71983,6 +72810,7 @@ function createSteamRuntimeBridge(getSteamDocument, createManager = (doc) => new
                 manager?.reconcile(snapshot, runtimeInstallHold);
             if (inventoryChanged)
                 void manager?.refreshDescriptors?.();
+            return manager !== null;
         },
         refreshDescriptors() {
             void manager?.refreshDescriptors?.();
@@ -72019,6 +72847,8 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
         log,
     }), () => { void client.refresh(); });
     let duoEnabled = false;
+    let windowRetry;
+    let windowAttempts = 0;
     let retry;
     let deadline;
     const clearRetry = () => {
@@ -72048,7 +72878,24 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
             log?.(snapshot.status === "ready" ? "duo_loader_ready" : "duo_loader_unavailable");
         }
         duoEnabled = snapshot.status === "ready" && snapshot.themes.some(t => t.enabled && t.name === "Hooandee Duo");
-        bridge.reconcile(snapshot, runtimeInstallHold ?? undefined);
+        const connected = bridge.reconcile(snapshot, runtimeInstallHold ?? undefined);
+        if (connected || !duoEnabled || runtimeInstallHold) {
+            if (connected && duoEnabled && windowAttempts)
+                log?.("duo_window_restored");
+            clearTimeout(windowRetry);
+            windowRetry = undefined;
+            windowAttempts = 0;
+        }
+        else if (windowRetry === undefined) {
+            if (!windowAttempts)
+                log?.("duo_window_missing");
+            const delay = REFRESH_MOMENT_SETTLE_MS * 2 ** Math.min(windowAttempts, 3);
+            windowAttempts++;
+            windowRetry = setTimeout(() => {
+                windowRetry = undefined;
+                reconcile();
+            }, delay);
+        }
     };
     const unsubscribe = client.subscribe(reconcile, 30000);
     const stopPackageWatch = subscribePackageChanges?.(() => bridge.refreshDescriptors());
@@ -72089,6 +72936,7 @@ function startThemesRuntime({ artwork, options, client, getSteamDocument, getQam
             return;
         stopped = true;
         clearRetry();
+        clearTimeout(windowRetry);
         unsubscribe();
         stopPackageWatch?.();
         stopMoments?.();
@@ -74369,9 +75217,12 @@ function recordUntilJournalOpen(area, action, detail, attempt = 0) {
 }
 // Decky's findSP follows the active navigation context, which Steam Input replaces with its own.
 function themeDocument() {
-    const focused = DFL.findSP();
-    if (focused && !focused.closed)
-        return focused.document;
+    try {
+        const focused = DFL.findSP();
+        if (focused && !focused.closed)
+            return focused.document;
+    }
+    catch { /* The navigation tree can disappear before the Big Picture window. */ }
     const { SteamUIStore } = globalThis;
     const main = SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow;
     return main && !main.closed ? main.document : null;
@@ -74428,7 +75279,7 @@ var index = definePlugin(() => {
     });
     const stopThemeInteractionJournal = configureThemeInteractionJournal(() => {
         try {
-            const main = DFL.findSP()?.document;
+            const main = themeDocument();
             if (main)
                 return [{ doc: main, surface: "main" }];
         }
@@ -74530,7 +75381,8 @@ var index = definePlugin(() => {
         log: code => {
             if (!code.startsWith("duo_"))
                 return console.warn(`[themes:${code}]`);
-            const ok = code.endsWith("_clear") || code === "duo_loader_ready" || code === "duo_loader_retry";
+            const ok = code.endsWith("_clear") || code === "duo_loader_ready" || code === "duo_loader_retry"
+                || code === "duo_window_restored";
             void recordUiEvent("themes", code, "", ok).catch(() => { });
         },
         loadClassMap: async () => {
