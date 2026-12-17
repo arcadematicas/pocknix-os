@@ -15,3 +15,7 @@ dlls is permitted. Mirrored at https://pocknix.shuuri.net/mirror/ because the
 Steam depot is not URL-fetchable at build time.
 
 Why Valve dlls and not a GE release: see the PKGBUILD header.
+Nota 17/12/2026: pocknix.shuuri.net/mirror devuelve 404. El tarball del donor
+se ha reconstruido desde pocknix-dxvk2-donor-2.7.1.467-2 (mismos 19 ficheros que
+el files/lib/wine/dxvk del paquete proton-ge-dxvk2-11.5-2) y queda vendorizado
+junto al PKGBUILD; su sha512 es el fijado actualmente.

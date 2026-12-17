@@ -21,13 +21,15 @@ provides=("proton-ge=${pkgver}")
 conflicts=('proton-ge')
 replaces=('proton-ge')
 _donor=dxvk-arm64-2.7.1-467-valve-proton11
+# Mirror pocknix.shuuri.net/mirror devuelve 404 (17/12/2026): el donor se
+# conserva vendorizado en este directorio (mismo contenido que pocknix-dxvk2-donor).
 source=("https://github.com/GloriousEggroll/proton-ge-custom/releases/download/${_srctag}/${_srctag}-aarch64.tar.gz"
-        "https://pocknix.shuuri.net/mirror/${_donor}.tar.xz"
+        "${_donor}.tar.xz"
         'compatibilitytool.vdf.in'
         'toolmanifest.vdf'
         'pocknix-proton')
 sha512sums=('694e99ec883d267c88fdc01c3eb6b2eb1e0ea3d6ce4dd14411778150f3b6aa532a850ee13374dd6a5f4bd47cb176e69be8f12ea1bc647c576b86810ccf6be131'
-            '286530d68d08b128b4b94288e6bbc2db0268055595190a1d1fa19f1a87638b12a0e044654bdab968491bb2a36c39d62504384b4508406d37226dbacd90d95280'
+            'a6d081d58ab1da2e85936a86521c6ccac643a962dcc4efb4c8bfdfa61ee5cfa65543fe7de5b7013aadb967a4f0c78d3082d5dd0f571de12273311f810df77ecb'
             'SKIP'
             'SKIP'
             'SKIP')
