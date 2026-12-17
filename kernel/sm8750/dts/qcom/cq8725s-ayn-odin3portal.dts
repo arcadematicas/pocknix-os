@@ -426,10 +426,6 @@
 	status = "okay";
 };
 
-&remoteproc_cdsp {
-	status = "disabled";
-};
-
 &remoteproc_mpss {
 	status = "disabled";
 };

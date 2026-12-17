@@ -1527,3 +1527,9 @@
 		reg = <0x72 0x4>;
 	};
 };
+
+&remoteproc_cdsp {
+	firmware-name = "qcom/sm8750/ayn/odin3/cdsp.mbn",
+			"qcom/sm8750/ayn/odin3/cdsp_dtb.mbn";
+	status = "okay";
+};

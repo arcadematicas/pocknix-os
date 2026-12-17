@@ -237,6 +237,9 @@ configure() {
     --enable PM_SLEEP_DEBUG \
     --enable UNICODE \
     --enable BTRFS_FS \
+    # FastRPC (CDSP/HTP) necesita /dev/dma_heap/system
+    --enable DMABUF_HEAPS \
+    --enable DMABUF_HEAPS_SYSTEM \
     --enable MMC_SDHCI_MSM_DOWNSTREAM \
     --enable FW_LOADER_COMPRESS \
     --enable FW_LOADER_COMPRESS_ZSTD \

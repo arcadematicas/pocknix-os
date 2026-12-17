@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-*", KERNEL!="fastrpc-cdsp", OWNER="root", GROUP="root", MODE="0600"

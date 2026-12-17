@@ -1,0 +1,5 @@
+machines:
+  AYN Odin 3:
+    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp
+  AYN Odin 3 Portal:
+    DSP_LIBRARY_PATH: sm8750/ayn/odin3/dsp

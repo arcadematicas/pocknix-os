@@ -1,0 +1,45 @@
+# fastrpc — Qualcomm FastRPC userspace (cdsprpcd / librpc) for Hexagon DSP (CDSP/HTP).
+# Port from ArmadaOS. Needed for CDSP/HTP (NPU) on SM8750 (Odin 3 / Portal).
+# Patches from upstream PRs (Fedora carries them):
+#  - 0372: start DSP remoteprocs left offline (udev coldplug after firmware is available)
+#  - 0441: fix udev rules escaping ($$ / %%)
+pkgname=fastrpc
+pkgver=1.0.10
+pkgrel=1
+pkgdesc="Qualcomm FastRPC userspace (Hexagon DSP RPC daemon and libraries)"
+arch=('aarch64')
+url="https://github.com/qualcomm/fastrpc"
+license=('BSD-3-Clause')
+depends=('acl' 'libbsd' 'libyaml' 'systemd-libs')
+makedepends=('autoconf' 'automake' 'libtool' 'pkgconf' 'systemd')
+source=("${url}/archive/v${pkgver}/${pkgname}-${pkgver}.tar.gz"
+        '0372-udev-start-dsp-remoteprocs-left-offline.patch'
+        '0441-fastrpc-fix-udev-rules-escaping.patch')
+sha256sums=('57665400288c65ca012c689e7b74e23194919dbd4f703440b493385ad66751fc'
+            'e57a6a40f684a0812bc0048481c75ee71b53f2a120da48d4cad13dbaf5eeb4d1'
+            '6dff963588e8e538670511d222de2a1c85d09d54c09cece885655129d1ce71db')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  patch -Np1 < "${srcdir}/0372-udev-start-dsp-remoteprocs-left-offline.patch"
+  patch -Np1 < "${srcdir}/0441-fastrpc-fix-udev-rules-escaping.patch"
+  # Do not build tests (Fedora does the same).
+  sed -e 's/SUBDIRS = inc src test files/SUBDIRS = inc src files/' -i Makefile.am
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  autoreconf -fiv
+  ./configure \
+    --prefix=/usr \
+    --with-config-base-dir=/usr/share/hexagon-dsp \
+    --with-systemdsystemunitdir=/usr/lib/systemd/system \
+    --with-udevrulesdir=/usr/lib/udev/rules.d \
+    --with-sysusersdir=/usr/lib/sysusers.d
+  make
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  make DESTDIR="${pkgdir}" install
+}

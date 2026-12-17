@@ -1,0 +1,43 @@
+# pocknix-hexagon-dsp-sm8750 — runtime CDSP (HTP/NPU) para SM8750 (Odin 3 / Portal).
+# Port de ArmadaOS. Instala el shell CDSP + libc++ del dump Android (byte-identicos a
+# Armada) bajo el config-base de fastrpc (/usr/share/hexagon-dsp), el YAML que mapea
+# los modelos del DTS a esa ruta, y el drop-in/gating que arranca cdsprpcd solo en
+# nuestras boards. Los demas nodes/daemons FastRPC quedan enmascarados para no
+# pisar hexagonrpc/sensores.
+pkgname=pocknix-hexagon-dsp-sm8750
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Hexagon CDSP (HTP/NPU) runtime and FastRPC config for SM8750 (AYN Odin 3 / Portal)"
+arch=('any')
+url="https://github.com/shuuri-labs/pocknix-os"
+license=('custom:qcom-firmware')
+# firmware/binaries must ship byte-identical
+options=('!strip')
+
+package() {
+  local src="${startdir}/files/cdsp"
+  local dest="${pkgdir}/usr/share/hexagon-dsp/sm8750/ayn/odin3/dsp/cdsp"
+
+  install -Dm755 "${src}/fastrpc_shell_unsigned_3" "${dest}/fastrpc_shell_unsigned_3"
+  install -Dm644 "${src}/libc++.so.1" "${dest}/libc++.so.1"
+  install -Dm644 "${src}/libc++abi.so.1" "${dest}/libc++abi.so.1"
+
+  install -Dm644 "${startdir}/pocknix.yaml" "${pkgdir}/usr/share/hexagon-dsp/conf.d/pocknix.yaml"
+  install -Dm644 "${startdir}/10-pocknix.conf" \
+    "${pkgdir}/usr/lib/systemd/system/cdsprpcd.service.d/10-pocknix.conf"
+
+  # Only fastrpc-cdsp matters here; mask every other FastRPC daemon so they do not
+  # conflict with hexagonrpcd/sensores.
+  install -d "${pkgdir}/etc/systemd/system"
+  local svc
+  for svc in adsprpcd.service adsprpcd@.service adsprpcd_audiopd.service \
+             adsprpcd_audiopd@.service sdsprpcd.service cdsp1rpcd.service \
+             cdsprpcd@.service gdsp0rpcd.service gdsp1rpcd.service; do
+    ln -sf /dev/null "${pkgdir}/etc/systemd/system/${svc}"
+  done
+
+  install -Dm644 "${startdir}/61-pocknix-fastrpc.rules" \
+    "${pkgdir}/usr/lib/udev/rules.d/61-pocknix-fastrpc.rules"
+  install -Dm644 "${startdir}/pocknix-fastrpc.conf" \
+    "${pkgdir}/usr/lib/sysusers.d/pocknix-fastrpc.conf"
+}
