@@ -1,9 +1,10 @@
 # calvos-control - prototipo de panel de control de CalvOS sobre pocknix-ui (Qt6/QML).
 # Dos entradas QML: Welcome.qml (asistente) y Tools.qml (servicios de red). EL launcher decide
 # cual cargar; el host de pocknix-ui sigue recibiendo una sola ruta.
+# pkgrel 2: Welcome reestilizado con tarjetas y badges al estilo de Tools; lógica intacta.
 pkgname=calvos-control
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="CalvOS Control: asistente de primer arranque y panel de servicios sobre pocknix-ui"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"

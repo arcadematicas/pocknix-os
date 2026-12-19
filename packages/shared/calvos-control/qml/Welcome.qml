@@ -514,40 +514,63 @@ AppWindow {
         function initialFocus() { startBtn.forceActiveFocus() }
         function navTargets() { return [startBtn, skipWelcomeBtn] }
 
-        QQC2.Label {
+        Rectangle {
             Layout.fillWidth: true
-            text: qsTr("Bienvenido a CalvOS")
-            font.bold: true
-            font.pointSize: Theme.titleFontSize
-            wrapMode: Text.WordWrap
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: qsTr("Vamos a dejar tu Odin lista en un minuto.")
-            wrapMode: Text.WordWrap
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: qsTr("Conectaremos el Wi-Fi, elegiremos el perfil de energía y probaremos el mando. Puedes saltar cualquier paso.")
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: Theme.spacing
-            spacing: Theme.spacing
-            Button {
-                id: startBtn
-                text: qsTr("Empezar")
-                kind: Button.Primary
-                activeFocusOnTab: true
-                onClicked: app.currentIndex = 1
-            }
-            Button {
-                id: skipWelcomeBtn
-                text: qsTr("Saltar")
-                activeFocusOnTab: true
-                onClicked: app.currentIndex = app.padIndex
+            implicitHeight: welcomeCard.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: welcomeCard
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.smallSpacing
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Bienvenido a CalvOS")
+                        font.bold: true
+                        font.pointSize: Theme.titleFontSize
+                        wrapMode: Text.WordWrap
+                    }
+                    StatusBadge {
+                        text: qsTr("Primer arranque")
+                        tone: "accent"
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Vamos a dejar tu Odin lista en un minuto.")
+                    wrapMode: Text.WordWrap
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Conectaremos el Wi-Fi, elegiremos el perfil de energía y probaremos el mando. Puedes saltar cualquier paso.")
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.spacing
+                    spacing: Theme.spacing
+                    Button {
+                        id: startBtn
+                        text: qsTr("Empezar")
+                        kind: Button.Primary
+                        activeFocusOnTab: true
+                        onClicked: app.currentIndex = 1
+                    }
+                    Button {
+                        id: skipWelcomeBtn
+                        text: qsTr("Saltar")
+                        activeFocusOnTab: true
+                        onClicked: app.currentIndex = app.padIndex
+                    }
+                }
             }
         }
     }
@@ -573,41 +596,69 @@ AppWindow {
             }
         }
 
-        QQC2.Label {
+        Rectangle {
             Layout.fillWidth: true
-            text: qsTr("Wi-Fi")
-            font.bold: true
-            font.pointSize: Theme.titleFontSize
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: app.wifiStatus
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing
-            Button {
-                id: refreshBtn
-                text: qsTr("Actualizar")
-                activeFocusOnTab: true
-                enabled: !scanJob.running
-                onClicked: app.scan()
+            implicitHeight: wifiCard.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: wifiCard
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.smallSpacing
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Wi-Fi")
+                        font.bold: true
+                        font.pointSize: Theme.titleFontSize
+                        wrapMode: Text.WordWrap
+                    }
+                    StatusBadge {
+                        text: scanJob.running ? qsTr("Buscando")
+                            : app.networks.length ? qsTr("%1 redes").arg(app.networks.length)
+                            : qsTr("Sin redes")
+                        tone: scanJob.running ? "accent"
+                            : app.networks.length ? "positive" : "neutral"
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: app.wifiStatus
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.smallSpacing
+                    spacing: Theme.spacing
+                    Button {
+                        id: refreshBtn
+                        text: qsTr("Actualizar")
+                        activeFocusOnTab: true
+                        enabled: !scanJob.running
+                        onClicked: app.scan()
+                    }
+                    Button {
+                        id: skipWifiBtn
+                        text: qsTr("Saltar")
+                        activeFocusOnTab: true
+                        onClicked: app.currentIndex = 2
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    visible: app.wifiError !== ""
+                    text: app.wifiError
+                    color: Theme.negative
+                    wrapMode: Text.WordWrap
+                }
             }
-            Button {
-                id: skipWifiBtn
-                text: qsTr("Saltar")
-                activeFocusOnTab: true
-                onClicked: app.currentIndex = 2
-            }
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            visible: app.wifiError !== ""
-            text: app.wifiError
-            color: Theme.negative
-            wrapMode: Text.WordWrap
         }
         Repeater {
             id: netRepeater
@@ -618,6 +669,15 @@ AppWindow {
                 activeFocusOnTab: true
                 text: modelData.ssid + "  ·  " + modelData.signal + "%"
                     + (modelData.secured ? "  ·  " + qsTr("protegida") : "")
+                palette.buttonText: Theme.text
+                background: Rectangle {
+                    implicitWidth: Theme.touchTarget * 2
+                    implicitHeight: Theme.touchTarget
+                    radius: Theme.radius
+                    color: parent.down ? Qt.tint(Theme.surfaceHigh, "#26ffffff") : Theme.surface
+                    border.width: parent.activeFocus ? 2 : 1
+                    border.color: parent.activeFocus ? Theme.accent : Theme.border
+                }
                 onClicked: app.choose(modelData)
             }
         }
@@ -638,55 +698,85 @@ AppWindow {
         function initialFocus() { balancedBtn.forceActiveFocus() }
         function navTargets() { return [balancedBtn, performanceBtn, nextPowerBtn] }
 
-        QQC2.Label {
+        Rectangle {
             Layout.fillWidth: true
-            text: qsTr("Energía")
-            font.bold: true
-            font.pointSize: Theme.titleFontSize
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: qsTr("Elige cuánto rendimiento quieres por defecto. Podrás cambiarlo después.")
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing
-            Button {
-                id: balancedBtn
-                text: qsTr("Equilibrado")
-                kind: app.profile === "medio" ? Button.Primary : Button.Secondary
-                activeFocusOnTab: true
-                enabled: !profileJob.running
-                onClicked: app.applyProfile("medio")
+            implicitHeight: powerCard.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: powerCard
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.smallSpacing
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Energía")
+                        font.bold: true
+                        font.pointSize: Theme.titleFontSize
+                        wrapMode: Text.WordWrap
+                    }
+                    StatusBadge {
+                        text: app.profile === "alto" ? qsTr("Rendimiento") : qsTr("Equilibrado")
+                        tone: app.profile === "alto" ? "accent" : "positive"
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Elige cuánto rendimiento quieres por defecto. Podrás cambiarlo después.")
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.smallSpacing
+                    spacing: Theme.spacing
+                    Button {
+                        id: balancedBtn
+                        text: qsTr("Equilibrado")
+                        kind: app.profile === "medio" ? Button.Primary : Button.Secondary
+                        activeFocusOnTab: true
+                        enabled: !profileJob.running
+                        onClicked: app.applyProfile("medio")
+                    }
+                    Button {
+                        id: performanceBtn
+                        text: qsTr("Rendimiento")
+                        kind: app.profile === "alto" ? Button.Primary : Button.Secondary
+                        activeFocusOnTab: true
+                        enabled: !profileJob.running
+                        onClicked: app.applyProfile("alto")
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Elegido: %1").arg(app.profile === "alto"
+                        ? qsTr("Rendimiento") : qsTr("Equilibrado"))
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    visible: app.profileMessage !== ""
+                    text: app.profileMessage
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.smallSpacing
+                    Layout.alignment: Qt.AlignRight
+                    Button {
+                        id: nextPowerBtn
+                        text: qsTr("Siguiente")
+                        activeFocusOnTab: true
+                        onClicked: app.currentIndex = app.servicesIndex
+                    }
+                }
             }
-            Button {
-                id: performanceBtn
-                text: qsTr("Rendimiento")
-                kind: app.profile === "alto" ? Button.Primary : Button.Secondary
-                activeFocusOnTab: true
-                enabled: !profileJob.running
-                onClicked: app.applyProfile("alto")
-            }
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: qsTr("Elegido: %1").arg(app.profile === "alto"
-                ? qsTr("Rendimiento") : qsTr("Equilibrado"))
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            visible: app.profileMessage !== ""
-            text: app.profileMessage
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
-        }
-        Button {
-            id: nextPowerBtn
-            text: qsTr("Siguiente")
-            activeFocusOnTab: true
-            onClicked: app.currentIndex = app.servicesIndex
         }
     }
 
@@ -702,17 +792,41 @@ AppWindow {
                 app.refreshServices()
         }
 
-        QQC2.Label {
+        Rectangle {
             Layout.fillWidth: true
-            text: qsTr("Servicios")
-            font.bold: true
-            font.pointSize: Theme.titleFontSize
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: qsTr("Activa solo lo que necesites. Puedes cambiarlo después en Ajustes.")
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
+            implicitHeight: servicesCard.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: servicesCard
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.smallSpacing
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Servicios")
+                        font.bold: true
+                        font.pointSize: Theme.titleFontSize
+                        wrapMode: Text.WordWrap
+                    }
+                    StatusBadge {
+                        text: qsTr("Red local")
+                        tone: "accent"
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Activa solo lo que necesites. Puedes cambiarlo después en Ajustes.")
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+            }
         }
         SwitchRow {
             id: sshRow
@@ -723,6 +837,10 @@ AppWindow {
             activeFocusOnTab: true
             border.width: activeFocus ? 2 : 1
             border.color: activeFocus ? Theme.accent : Theme.border
+            StatusBadge {
+                text: app.sshBusy ? qsTr("...") : app.sshOn ? qsTr("Activo") : qsTr("Inactivo")
+                tone: app.sshOn ? "positive" : "neutral"
+            }
             signal clicked()
             onClicked: app.toggleSsh()
             Keys.onReturnPressed: clicked()
@@ -738,6 +856,10 @@ AppWindow {
             activeFocusOnTab: true
             border.width: activeFocus ? 2 : 1
             border.color: activeFocus ? Theme.accent : Theme.border
+            StatusBadge {
+                text: app.shareBusy ? qsTr("...") : app.shareOn ? qsTr("Activo") : qsTr("Inactivo")
+                tone: app.shareOn ? "positive" : "neutral"
+            }
             signal clicked()
             onClicked: app.toggleShare()
             Keys.onReturnPressed: clicked()
@@ -753,6 +875,10 @@ AppWindow {
             activeFocusOnTab: true
             border.width: activeFocus ? 2 : 1
             border.color: activeFocus ? Theme.accent : Theme.border
+            StatusBadge {
+                text: app.syncthingBusy ? qsTr("...") : app.syncthingOn ? qsTr("Activo") : qsTr("Inactivo")
+                tone: app.syncthingOn ? "positive" : "neutral"
+            }
             signal clicked()
             onClicked: app.toggleSyncthing()
             Keys.onReturnPressed: clicked()
@@ -793,25 +919,65 @@ AppWindow {
             color: Theme.negative
             wrapMode: Text.WordWrap
         }
-        QQC2.Label {
+        RowLayout {
             Layout.fillWidth: true
-            text: app.shareInstalled
-                ? qsTr("Samba está instalado.")
-                : qsTr("Samba no está instalado: se instalará al activarlo.")
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
+            spacing: Theme.spacing
+            StatusBadge {
+                text: app.shareInstalled ? qsTr("Instalado") : qsTr("Pendiente")
+                tone: app.shareInstalled ? "positive" : "warning"
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: app.shareInstalled
+                    ? qsTr("Samba está instalado.")
+                    : qsTr("Samba no está instalado: se instalará al activarlo.")
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
         }
-        Button {
-            id: toolsBtn
-            text: qsTr("Abrir CalvOS Control (red y servicios)")
-            activeFocusOnTab: true
-            onClicked: app.openTools()
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: welcomeToolsCard.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: welcomeToolsCard
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.smallSpacing
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("CalvOS Control")
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Abre el panel moderno de red y servicios cuando termines el asistente.")
+                    color: Theme.textMuted
+                    font.pointSize: Theme.smallFontSize
+                    wrapMode: Text.WordWrap
+                }
+                Button {
+                    id: toolsBtn
+                    text: qsTr("Abrir CalvOS Control (red y servicios)")
+                    activeFocusOnTab: true
+                    onClicked: app.openTools()
+                }
+            }
         }
-        Button {
-            id: nextServicesBtn
-            text: qsTr("Siguiente")
-            activeFocusOnTab: true
-            onClicked: app.currentIndex = app.padIndex
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignRight
+            Button {
+                id: nextServicesBtn
+                text: qsTr("Siguiente")
+                activeFocusOnTab: true
+                onClicked: app.currentIndex = app.padIndex
+            }
         }
     }
 
@@ -850,17 +1016,40 @@ AppWindow {
             return true
         }
 
-        QQC2.Label {
+        Rectangle {
             Layout.fillWidth: true
-            text: qsTr("Pulsa los botones")
-            font.bold: true
-            font.pointSize: Theme.titleFontSize
-        }
-        QQC2.Label {
-            Layout.fillWidth: true
-            text: qsTr("Detectados %1 de %2. Si no tienes mando, salta este paso.").arg(app.padSeen.length).arg(padPage.buttons.length)
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
+            implicitHeight: padCard.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: padCard
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.smallSpacing
+                RowLayout {
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Pulsa los botones")
+                        font.bold: true
+                        font.pointSize: Theme.titleFontSize
+                        wrapMode: Text.WordWrap
+                    }
+                    StatusBadge {
+                        text: qsTr("%1 de %2").arg(app.padSeen.length).arg(padPage.buttons.length)
+                        tone: app.padSeen.length === padPage.buttons.length ? "positive" : "accent"
+                    }
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Detectados %1 de %2. Si no tienes mando, salta este paso.").arg(app.padSeen.length).arg(padPage.buttons.length)
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+            }
         }
         GridLayout {
             Layout.fillWidth: true
@@ -883,25 +1072,47 @@ AppWindow {
                         color: app.padSeen.indexOf(modelData.name) >= 0 ? Theme.accentText : Theme.text
                         wrapMode: Text.WordWrap
                     }
+                    StatusBadge {
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: Theme.smallSpacing
+                        visible: app.padSeen.indexOf(parent.modelData.name) >= 0
+                        text: qsTr("✓")
+                        tone: "positive"
+                    }
                 }
             }
         }
-        RowLayout {
+        Rectangle {
             Layout.fillWidth: true
-            Layout.topMargin: Theme.spacing
-            spacing: Theme.spacing
-            Button {
-                id: continueBtn
-                text: qsTr("Continuar")
-                kind: Button.Primary
-                activeFocusOnTab: true
-                onClicked: app.finish()
-            }
-            Button {
-                id: skipPadBtn
-                text: qsTr("Saltar")
-                activeFocusOnTab: true
-                onClicked: app.finish()
+            implicitHeight: padActions.implicitHeight + Theme.spacing * 2
+            radius: Theme.radius
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+
+            ColumnLayout {
+                id: padActions
+                anchors.fill: parent
+                anchors.margins: Theme.spacing
+                spacing: Theme.spacing
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacing
+                    Button {
+                        id: continueBtn
+                        text: qsTr("Continuar")
+                        kind: Button.Primary
+                        activeFocusOnTab: true
+                        onClicked: app.finish()
+                    }
+                    Button {
+                        id: skipPadBtn
+                        text: qsTr("Saltar")
+                        activeFocusOnTab: true
+                        onClicked: app.finish()
+                    }
+                }
             }
         }
     }
@@ -918,12 +1129,19 @@ AppWindow {
 
         contentItem: ColumnLayout {
             spacing: Theme.spacing
-            QQC2.Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: qsTr("Contraseña de %1").arg(pwSheet.net ? pwSheet.net.ssid : "")
-                font.bold: true
-                font.pointSize: Theme.titleFontSize
-                wrapMode: Text.WordWrap
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Contraseña de %1").arg(pwSheet.net ? pwSheet.net.ssid : "")
+                    font.bold: true
+                    font.pointSize: Theme.titleFontSize
+                    wrapMode: Text.WordWrap
+                }
+                StatusBadge {
+                    text: qsTr("Red protegida")
+                    tone: "warning"
+                }
             }
             QQC2.TextField {
                 id: pwField
