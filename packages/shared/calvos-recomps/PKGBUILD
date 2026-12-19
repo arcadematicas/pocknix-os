@@ -1,0 +1,18 @@
+# calvos-recomps - visor QML de recomps ARM64 del catálogo de RecompLauncher.
+# Prototipo de solo lectura: lista, filtra y abre enlaces; no instala ni descarga binarios.
+pkgname=calvos-recomps
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="CalvOS Recomps: visor de recompilaciones ARM64 sobre pocknix-ui"
+arch=('any')
+url="https://github.com/shuuri-labs/pocknix-os"
+license=('GPL-2.0-or-later')
+depends=('pocknix-ui' 'python' 'xdg-utils')
+
+package() {
+  install -Dm755 "${startdir}/calvos-recomps" "${pkgdir}/usr/bin/calvos-recomps"
+  install -Dm755 "${startdir}/calvos-recomps-catalog" "${pkgdir}/usr/bin/calvos-recomps-catalog"
+  install -Dm644 -t "${pkgdir}/usr/share/calvos-recomps/qml" "${startdir}"/qml/*.qml
+  install -Dm644 "${startdir}/calvos-recomps.desktop" \
+    "${pkgdir}/usr/share/applications/calvos-recomps.desktop"
+}

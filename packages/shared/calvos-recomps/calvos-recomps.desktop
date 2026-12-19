@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CalvOS Recomps
+Comment=Explora recompilaciones ARM64 disponibles para CalvOS
+Exec=/usr/bin/calvos-recomps
+TryExec=/usr/bin/calvos-recomps
+Icon=applications-games
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=false

@@ -1,0 +1,3 @@
+#!/bin/bash
+# calvos-recomps - visor QML de recomps ARM64 sobre pocknix-ui.
+exec /usr/bin/pocknix-ui /usr/share/calvos-recomps/qml/Main.qml

@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Descarga y filtra el catálogo de RecompLauncher para CalvOS.
+
+Salida JSON compacta (stdout con --json) con los recomps que tienen build
+Linux ARM64. Usa caché local para funcionar sin red.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CATALOG_URL = "https://recomplauncher.com/pc-catalog.json"
+USER_AGENT = "calvos-recomps/0.1 (+https://github.com/shuuri-labs/pocknix-os)"
+TIMEOUT = 30
+RETRIES = 3
+CACHE_TTL = 24 * 60 * 60
+
+ARM_RE = re.compile(r"aarch64|arm64|armv8", re.I)
+BAD_RE = re.compile(r"macos|darwin|android|\.apk\b|\.dmg\b|\.app\.tar|armhf|armv7", re.I)
+
+
+def cache_path() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache")
+    return Path(base) / "calvos-recomps" / "recomps.json"
+
+
+def load_cache(path: Path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        age = time.time() - path.stat().st_mtime
+        return data, age
+    except Exception:
+        return None, None
+
+
+def save_cache(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
+def fetch_catalog(url: str) -> dict:
+    last_err = None
+    for attempt in range(RETRIES):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                raw = resp.read()
+            return json.loads(raw.decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError, OSError) as err:
+            last_err = err
+            if attempt + 1 < RETRIES:
+                time.sleep(1 + attempt)
+    raise RuntimeError(f"no se pudo descargar el catálogo: {last_err}")
+
+
+def pick_arm64_asset(app: dict) -> str | None:
+    systems = [str(s).lower() for s in (app.get("systems") or [])]
+    if "linux" not in systems:
+        return None
+    files = app.get("files") or {}
+    assets = app.get("assets") or {}
+    candidates = []
+    fl = files.get("linux")
+    if isinstance(fl, dict) and fl.get("name"):
+        candidates.append(str(fl["name"]))
+    al = assets.get("linux")
+    if isinstance(al, str) and al:
+        candidates.append(al)
+    for name in candidates:
+        if ARM_RE.search(name) and not BAD_RE.search(name):
+            return name
+    return None
+
+
+def _str_list(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        v = value.strip()
+        return [v] if v else []
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            if item is None:
+                continue
+            s = str(item).strip()
+            if s:
+                out.append(s)
+        return out
+    s = str(value).strip()
+    return [s] if s else []
+
+
+def normalize(app: dict, asset: str) -> dict:
+    app_id = str(app.get("id") or "")
+    repo = str(app.get("repo") or "")
+    return {
+        "id": app_id,
+        "name": str(app.get("name") or ""),
+        "game": str(app.get("game") or ""),
+        "repo": repo,
+        "version": str(app.get("version") or ""),
+        "tag": str(app.get("tag") or ""),
+        "asset": asset,
+        "page_url": f"https://recomplauncher.com/game/{app_id}" if app_id else "",
+        "repo_url": f"https://github.com/{repo}" if repo else "",
+        "released_at": str(app.get("released_at") or ""),
+        "downloads": app.get("downloads"),
+        "size": app.get("size"),
+        "blurb": str(app.get("blurb") or ""),
+        "description": str(app.get("description") or ""),
+        "needs": _str_list(app.get("needs")),
+        "features": _str_list(app.get("features")),
+        "tags": _str_list(app.get("tags")),
+        "handheld": app.get("handheld"),
+        "icon": str(app.get("icon") or ""),
+        "cover": str(app.get("cover") or ""),
+        "hero": str(app.get("hero") or ""),
+    }
+
+
+def build_filtered(catalog: dict) -> dict:
+    apps = catalog.get("apps") if isinstance(catalog, dict) else catalog
+    if not isinstance(apps, list):
+        apps = []
+    filtered = []
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        asset = pick_arm64_asset(app)
+        if asset:
+            filtered.append(normalize(app, asset))
+    filtered.sort(key=lambda x: ((x.get("name") or x.get("game") or "").lower(), x.get("id") or ""))
+    updated = ""
+    if isinstance(catalog, dict):
+        updated = str(catalog.get("updated") or "")
+    return {
+        "updated": updated,
+        "total": len(filtered),
+        "apps": filtered,
+    }
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Catálogo de recomps ARM64 para CalvOS")
+    parser.add_argument("--json", action="store_true", help="Imprime el JSON filtrado en stdout")
+    parser.add_argument("--refresh", action="store_true", help="Fuerza la descarga desde la red")
+    parser.add_argument("--url", default=CATALOG_URL, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+
+    path = cache_path()
+    cached, age = load_cache(path)
+    data = None
+    source = "cache"
+
+    cache_fresh = cached is not None and age is not None and age < CACHE_TTL
+    if not args.refresh and cache_fresh:
+        data = cached
+    else:
+        try:
+            catalog = fetch_catalog(args.url)
+            data = build_filtered(catalog)
+            save_cache(path, data)
+            source = "network"
+        except Exception as err:
+            if cached is not None:
+                data = cached
+                source = "cache-stale"
+            else:
+                msg = str(err)
+                if args.json:
+                    print(json.dumps({"error": msg, "updated": "", "total": 0, "apps": []}, ensure_ascii=False))
+                else:
+                    print(f"error: {msg}", file=sys.stderr)
+                return 1
+
+    if not isinstance(data, dict) or "apps" not in data:
+        # cache antigua/formato inesperado: intentar regenerar
+        if not args.refresh:
+            try:
+                catalog = fetch_catalog(args.url)
+                data = build_filtered(catalog)
+                save_cache(path, data)
+                source = "network"
+            except Exception:
+                pass
+
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(f"source={source} total={data.get('total', 0)} updated={data.get('updated', '')}")
+        print(f"cache={path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
