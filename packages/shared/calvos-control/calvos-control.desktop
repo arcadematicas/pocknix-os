@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CalvOS Control
+Comment=Panel de CalvOS: red y servicios
+Exec=/usr/bin/calvos-control --tools
+TryExec=/usr/bin/calvos-control
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;
+StartupNotify=false

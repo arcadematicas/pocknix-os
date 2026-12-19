@@ -1,0 +1,29 @@
+#!/bin/bash
+# calvos-control - lanza las dos entradas del prototipo CalvOS Control.
+# pocknix-ui gestiona QT_SCALE_FACTOR/gamescope/LD_PRELOAD; aqui solo elegimos el QML.
+qml_dir=/usr/share/calvos-control/qml
+
+case "${1:-}" in
+  --welcome|welcome)
+    exec /usr/bin/pocknix-ui "${qml_dir}/Welcome.qml"
+    ;;
+  --tools|tools|"")
+    exec /usr/bin/pocknix-ui "${qml_dir}/Tools.qml"
+    ;;
+  -h|--help)
+    cat <<'HELP'
+Uso: calvos-control [--welcome | --tools]
+
+  --tools (o sin opciones)  Panel de CalvOS Control: red y servicios.
+  --welcome                 Asistente de primer arranque (red, energía, servicios, mando).
+  -h, --help                Muestra esta ayuda.
+
+Nota: el asistente sigue usando /usr/bin/calvos-welcome para el marcador "finish".
+HELP
+    exit 0
+    ;;
+  *)
+    echo "calvos-control: opción desconocida: $1 (usa -h)" >&2
+    exit 2
+    ;;
+esac

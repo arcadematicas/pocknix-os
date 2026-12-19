@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=CalvOS Control - Asistente
+Comment=Asistente de primer arranque de CalvOS
+Exec=/usr/bin/calvos-control --welcome
+TryExec=/usr/bin/calvos-control
+Icon=preferences-system
+Terminal=false
+Categories=System;
+StartupNotify=false
+NoDisplay=true
