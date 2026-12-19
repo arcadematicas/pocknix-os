@@ -1,8 +1,9 @@
 # calvos-recomps - visor QML de recomps ARM64 del catálogo de RecompLauncher.
 # Prototipo de solo lectura: lista, filtra y abre enlaces; no instala ni descarga binarios.
+# pkgrel 2: búsqueda deep ARM64 en GitHub vía proxy gh.php (sin token) + detalle por repo.
 pkgname=calvos-recomps
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="CalvOS Recomps: visor de recompilaciones ARM64 sobre pocknix-ui"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"

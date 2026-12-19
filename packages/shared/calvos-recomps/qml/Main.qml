@@ -19,6 +19,16 @@ AppWindow {
     property string query: ""
     property var selected: null
 
+    property bool deepLoading: false
+    property string deepStatus: ""
+    property double deepProgress: 0
+    property string deepError: ""
+
+    property bool repoLoading: false
+    property string repoError: ""
+    property string repoStatus: ""
+    property var repoAssets: []
+
     function normalizeText(value) {
         return String(value || "").toLowerCase()
     }
@@ -57,10 +67,35 @@ AppWindow {
         catalogJob.start(cmd)
     }
 
+    function runDeepScan() {
+        if (deepJob.running)
+            return
+        app.deepLoading = true
+        app.deepError = ""
+        app.deepStatus = qsTr("Buscando builds ARM64 en GitHub...")
+        app.deepProgress = 0
+        deepJob.start([app.catalogCli, "--deep", "--json"])
+    }
+
+    function scanSelectedRepo() {
+        if (!app.selected || !app.selected.repo || repoJob.running)
+            return
+        app.repoLoading = true
+        app.repoError = ""
+        app.repoStatus = qsTr("Consultando releases en GitHub...")
+        app.repoAssets = []
+        repoJob.targetRepo = String(app.selected.repo || "")
+        repoJob.start([app.catalogCli, "--repo", String(app.selected.repo), "--json"])
+    }
+
     function openDetail(item) {
         if (detailSheet.opened)
             return
         app.selected = item
+        app.repoLoading = false
+        app.repoError = ""
+        app.repoStatus = ""
+        app.repoAssets = Array.isArray(item.github_assets) ? item.github_assets : []
         detailSheet.open()
         Qt.callLater(function() {
             if (detailCloseBtn.visible)
@@ -122,7 +157,7 @@ AppWindow {
     }
 
     function navTargets() {
-        const base = [searchField, refreshBtn, retryBtn]
+        const base = [searchField, refreshBtn, deepScanBtn, deepRetryBtn, retryBtn]
         return base.concat(cardTargets())
     }
 
@@ -159,7 +194,13 @@ AppWindow {
     }
 
     function sheetNavTargets() {
-        return [detailLauncherBtn, detailGithubBtn, detailCloseBtn].filter(function(item) {
+        const list = [detailScanRepoBtn, detailLauncherBtn, detailGithubBtn, detailCloseBtn]
+        for (let i = 0; i < repoAssetsRepeater.count; ++i) {
+            const item = repoAssetsRepeater.itemAt(i)
+            if (item && item.navButton && item.navButton.visible && item.navButton.enabled)
+                list.push(item.navButton)
+        }
+        return list.filter(function(item) {
             return item.visible && item.enabled
         })
     }
@@ -265,6 +306,86 @@ AppWindow {
         }
     }
 
+    Job {
+        id: deepJob
+        onEvent: payload => {
+            const ev = (typeof payload === "string") ? JSON.parse(payload) : (payload || {})
+            if (ev.text)
+                app.deepStatus = String(ev.text)
+            if (ev.progress !== undefined)
+                app.deepProgress = Number(ev.progress || 0)
+        }
+        onFinished: code => {
+            app.deepLoading = false
+            if (code !== 0) {
+                app.deepError = error || qsTr("No se pudo completar la búsqueda en GitHub.")
+                app.deepStatus = ""
+                return
+            }
+            try {
+                const data = JSON.parse(String(output || "{}"))
+                if (data && data.error && (!data.apps || data.apps.length === 0)) {
+                    app.deepError = String(data.error)
+                    app.deepStatus = ""
+                    return
+                }
+                app.allApps = Array.isArray(data.apps) ? data.apps : app.allApps
+                app.total = Number(data.total || app.allApps.length || 0)
+                app.updated = String(data.updated || app.updated)
+                app.deepError = ""
+                app.deepStatus = qsTr("Búsqueda completada: %1 juegos ARM64 (%2 nuevos por GitHub)")
+                    .arg(app.total)
+                    .arg(Number(data.deep_total || 0))
+                app.applyFilter()
+            } catch (e) {
+                app.deepError = qsTr("Respuesta inválida de la búsqueda en GitHub.")
+                app.deepStatus = ""
+            }
+        }
+    }
+
+    Job {
+        id: repoJob
+        property string targetRepo: ""
+        onFinished: code => {
+            app.repoLoading = false
+            if (code !== 0) {
+                app.repoError = error || qsTr("No se pudo consultar el repositorio.")
+                app.repoStatus = ""
+                return
+            }
+            try {
+                const data = JSON.parse(String(output || "{}"))
+                if (data && data.error) {
+                    app.repoError = String(data.error)
+                    app.repoStatus = ""
+                    app.repoAssets = []
+                    return
+                }
+                const assets = Array.isArray(data.arm64_assets) ? data.arm64_assets : []
+                app.repoAssets = assets
+                app.repoError = ""
+                app.repoStatus = assets.length > 0
+                    ? qsTr("Se encontraron %1 assets ARM64.").arg(assets.length)
+                    : qsTr("No se encontraron assets ARM64 en las releases de este repositorio.")
+                // Actualizar el item seleccionado en memoria para mostrar badge/abrir luego.
+                if (app.selected) {
+                    const updated = Object.assign({}, app.selected)
+                    updated.github_assets = assets
+                    if (assets.length > 0) {
+                        updated.github_tag = String(assets[0].tag || updated.github_tag || "")
+                        updated.github_asset = String(assets[0].name || updated.github_asset || "")
+                        updated.github_url = String(assets[0].url || updated.github_url || "")
+                    }
+                    app.selected = updated
+                }
+            } catch (e) {
+                app.repoError = qsTr("Respuesta inválida del proxy de GitHub.")
+                app.repoStatus = ""
+            }
+        }
+    }
+
     TabPage {
         id: mainPage
         title: qsTr("Recomps")
@@ -326,9 +447,60 @@ AppWindow {
                 id: refreshBtn
                 text: qsTr("Actualizar")
                 kind: Button.Primary
-                enabled: !app.loading
+                enabled: !app.loading && !app.deepLoading
                 activeFocusOnTab: true
                 onClicked: app.loadCatalog(true)
+            }
+
+            Button {
+                id: deepScanBtn
+                text: app.deepLoading ? qsTr("Buscando...") : qsTr("Buscar más ARM64 en GitHub")
+                enabled: !app.loading && !app.deepLoading
+                activeFocusOnTab: true
+                onClicked: app.runDeepScan()
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.smallSpacing / 2
+            visible: app.deepLoading || app.deepStatus !== "" || app.deepError !== ""
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                visible: app.deepStatus !== "" || app.deepLoading
+                text: app.deepStatus !== "" ? app.deepStatus : qsTr("Buscando builds ARM64 en GitHub...")
+                color: Theme.textMuted
+                font.pointSize: Theme.smallFontSize
+                wrapMode: Text.WordWrap
+            }
+
+            QQC2.ProgressBar {
+                Layout.fillWidth: true
+                visible: app.deepLoading
+                from: 0
+                to: 1
+                value: app.deepProgress
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: app.deepError !== ""
+                spacing: Theme.smallSpacing
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: app.deepError
+                    color: Theme.negative
+                    font.pointSize: Theme.smallFontSize
+                    wrapMode: Text.WordWrap
+                }
+                Button {
+                    id: deepRetryBtn
+                    text: qsTr("Reintentar")
+                    activeFocusOnTab: true
+                    enabled: !app.deepLoading
+                    onClicked: app.runDeepScan()
+                }
             }
         }
 
@@ -515,8 +687,14 @@ AppWindow {
                         Flow {
                             Layout.fillWidth: true
                             spacing: Theme.smallSpacing
-                            visible: repoBadge.visible || sizeBadge.visible || downloadsBadge.visible
+                            visible: repoBadge.visible || sizeBadge.visible || downloadsBadge.visible || githubBadge.visible
 
+                            StatusBadge {
+                                id: githubBadge
+                                visible: String(card.modelData.source || "") === "github"
+                                text: qsTr("GitHub")
+                                tone: "positive"
+                            }
                             StatusBadge {
                                 id: repoBadge
                                 visible: String(card.modelData.repo || "") !== ""
@@ -640,6 +818,11 @@ AppWindow {
                         visible: app.selected !== null
 
                         StatusBadge {
+                            visible: app.selected && String(app.selected.source || "") === "github"
+                            text: qsTr("GitHub")
+                            tone: "positive"
+                        }
+                        StatusBadge {
                             visible: app.selected && String(app.selected.version || "") !== ""
                             text: app.selected ? String(app.selected.version || "") : ""
                             tone: "accent"
@@ -708,6 +891,112 @@ AppWindow {
                         color: Theme.textMuted
                         font.pointSize: Theme.smallFontSize
                         wrapMode: Text.WordWrap
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        visible: true
+                        implicitHeight: ghBox.implicitHeight + Theme.spacing * 2
+                        radius: Theme.radius
+                        color: Theme.surfaceHigh
+                        border.width: 1
+                        border.color: Theme.border
+
+                        ColumnLayout {
+                            id: ghBox
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacing
+                            spacing: Theme.smallSpacing
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.smallSpacing
+                                QQC2.Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Assets ARM64 en GitHub")
+                                    font.bold: true
+                                    wrapMode: Text.WordWrap
+                                }
+                                Button {
+                                    id: detailScanRepoBtn
+                                    text: app.repoLoading ? qsTr("Buscando...") : qsTr("Buscar ARM64 en GitHub")
+                                    activeFocusOnTab: true
+                                    enabled: app.selected && String(app.selected.repo || "") !== "" && !app.repoLoading
+                                    onClicked: app.scanSelectedRepo()
+                                }
+                            }
+
+                            QQC2.Label {
+                                Layout.fillWidth: true
+                                visible: app.repoStatus !== ""
+                                text: app.repoStatus
+                                color: Theme.textMuted
+                                font.pointSize: Theme.smallFontSize
+                                wrapMode: Text.WordWrap
+                            }
+
+                            QQC2.Label {
+                                Layout.fillWidth: true
+                                visible: app.repoError !== ""
+                                text: app.repoError
+                                color: Theme.negative
+                                font.pointSize: Theme.smallFontSize
+                                wrapMode: Text.WordWrap
+                            }
+
+                            QQC2.BusyIndicator {
+                                visible: app.repoLoading
+                                running: app.repoLoading
+                                Layout.preferredWidth: Theme.iconSize
+                                Layout.preferredHeight: Theme.iconSize
+                            }
+
+                            QQC2.Label {
+                                Layout.fillWidth: true
+                                visible: !app.repoLoading && app.repoError === "" && app.repoAssets.length === 0 && app.repoStatus === ""
+                                text: qsTr("Pulsa “Buscar ARM64 en GitHub” para consultar las releases del repositorio.")
+                                color: Theme.textMuted
+                                font.pointSize: Theme.smallFontSize
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Repeater {
+                                id: repoAssetsRepeater
+                                model: app.repoAssets
+                                delegate: RowLayout {
+                                    id: assetRow
+                                    required property var modelData
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    spacing: Theme.smallSpacing
+                                    property alias navButton: openAssetBtn
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        QQC2.Label {
+                                            Layout.fillWidth: true
+                                            text: String(assetRow.modelData.name || "")
+                                            wrapMode: Text.WrapAnywhere
+                                            font.pointSize: Theme.smallFontSize
+                                        }
+                                        QQC2.Label {
+                                            Layout.fillWidth: true
+                                            text: String(assetRow.modelData.tag || "")
+                                            color: Theme.textMuted
+                                            font.pointSize: Theme.smallFontSize
+                                        }
+                                    }
+                                    Button {
+                                        id: openAssetBtn
+                                        text: qsTr("Abrir")
+                                        activeFocusOnTab: true
+                                        enabled: String(assetRow.modelData.url || "") !== ""
+                                        onClicked: app.openUrl(String(assetRow.modelData.url || ""))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
