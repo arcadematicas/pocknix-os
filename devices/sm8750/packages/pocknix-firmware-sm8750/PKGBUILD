@@ -29,7 +29,8 @@ pkgname=pocknix-firmware-sm8750
 pkgver=0.1.0
 # -7 (12/12/2026): blobs de la Odin 3 Portal desde su Android 15 (adsp, adsp_dtb, aw883xx_acf).
 # -8 (12/12/2026): vuelve al set Portal que arranca en Linux (el ADSP de Android da -22 en adsp_dtb).
-pkgrel=8
+# -9 (20/12/2026): ADSP/adsp_dtb de la Portal al perfil stock Android 9130 mAh / 4.5 V (Armada #976), en lugar del perfil Odin 3 8000 mAh.
+pkgrel=9
 pkgdesc="SM8750 family vendor firmware (AYN Odin 3: WCN7860 wifi, battery-auth ADSP charger, CDSP, audio topology, VPU; KONKR PF Elite), immune to linux-firmware updates"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"

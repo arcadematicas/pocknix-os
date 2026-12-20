@@ -8,6 +8,12 @@ set -u
 DP=/sys/class/drm/card1-DP-1/status
 last_dp=0
 
+panel_eq_enabled() {
+    pactl list short sinks 2>/dev/null | grep -qiE 'AYN Odin 3 Portal EQ|AYN Odin 3 EQ' && return 0
+    [ -s /home/deck/.config/pipewire/filter-chain.conf.d/pdc-eq.conf ] && return 0
+    return 1
+}
+
 move_speaker_inputs() {
     spk=$(pactl list short sinks 2>/dev/null | awk '/HiFi__Speaker__sink/ {print $1; exit}')
     [ -n "${spk:-}" ] || return 0
@@ -17,6 +23,11 @@ move_speaker_inputs() {
 }
 
 while :; do
+    if panel_eq_enabled; then
+        last_dp=0
+        sleep 2
+        continue
+    fi
     if [ "$(cat "$DP" 2>/dev/null)" = "connected" ]; then
         amixer -c0 cset numid=124 on,on >/dev/null 2>&1 || true
         if ! pactl list short modules 2>/dev/null | grep -q 'device=hw:0,3'; then

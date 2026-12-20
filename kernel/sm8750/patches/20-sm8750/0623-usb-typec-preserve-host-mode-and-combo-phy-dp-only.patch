@@ -1,5 +1,5 @@
 From: Chaz Bailey <charles.s.bailey@gmail.com>
-Subject: [PATCH] usb: typec: preserve host mode for altmode peripherals and fix combo PHY DP-only timeout
+Subject: [PATCH] usb: typec: preserve host mode for altmode peripherals
 
 When DisplayPort Alt Mode is entered (such as with AR glasses like Nreal Air,
 USB-C monitors, or docks), the partner often only advertises Alternate Mode
@@ -160,26 +160,3 @@ so that the separate USB 2.0 eUSB2 PHY and xHCI controller initialize cleanly.
  		u_role = USB_ROLE_NONE;
  
  	ret = usb_role_switch_set_role(con->usb_role_sw, u_role);
---- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-+++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-@@ -3879,6 +3879,9 @@
- 	unsigned int val;
- 	int ret;
- 
-+	if (qmp->qmpphy_mode == QMPPHY_MODE_DP_ONLY)
-+		return 0;
-+
- 	qmp_configure(qmp->dev, serdes, cfg->serdes_tbl, cfg->serdes_tbl_num);
- 
- 	/* Tx, Rx, and PCS configurations */
-@@ -3926,6 +3929,9 @@
- 	struct qmp_combo *qmp = phy_get_drvdata(phy);
- 	const struct qmp_phy_cfg *cfg = qmp->cfg;
- 
-+	if (qmp->qmpphy_mode == QMPPHY_MODE_DP_ONLY)
-+		return 0;
-+
- 	/* PHY reset */
- 	qphy_setbits(qmp->pcs, cfg->regs[QPHY_SW_RESET], SW_RESET);
-
- 

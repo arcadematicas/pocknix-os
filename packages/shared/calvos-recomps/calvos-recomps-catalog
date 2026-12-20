@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""Descarga y filtra el catálogo de RecompLauncher para CalvOS.
+
+Salida JSON compacta (stdout con --json) con los recomps que tienen build
+Linux ARM64. Usa caché local para funcionar sin red.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+CATALOG_URL = "https://recomplauncher.com/pc-catalog.json"
+GH_PROXY_URL = "https://recomplauncher.com/api/gh.php"
+USER_AGENT = "calvos-recomps/0.1 (+https://github.com/shuuri-labs/pocknix-os)"
+TIMEOUT = 30
+RETRIES = 3
+CACHE_TTL = 24 * 60 * 60
+GH_CACHE_TTL = 6 * 60 * 60
+
+ARM_RE = re.compile(r"aarch64|arm64|armv8", re.I)
+ARMHF_RE = re.compile(r"armhf|armv7l?\b|arm32", re.I)
+BAD_RE = re.compile(r"macos|darwin|android|\.apk\b|\.dmg\b|\.app\.tar\b", re.I)
+LINUX_HINT_RE = re.compile(r"linux|\.appimage\b|\.flatpak\b|\.deb\b|\.rpm\b|\.tar(?:\.[a-z0-9]+)?\b", re.I)
+
+
+def cache_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache")
+    return Path(base) / "calvos-recomps"
+
+
+def cache_path() -> Path:
+    return cache_dir() / "recomps.json"
+
+
+def deep_cache_path() -> Path:
+    return cache_dir() / "deep.json"
+
+
+def gh_cache_path(repo: str) -> Path:
+    safe = repo.strip().replace("/", "__")
+    return cache_dir() / "gh" / f"{safe}.json"
+
+
+def load_cache(path: Path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        age = time.time() - path.stat().st_mtime
+        return data, age
+    except Exception:
+        return None, None
+
+
+def save_cache(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
+def fetch_json(url: str, timeout: int = TIMEOUT, retries: int = RETRIES):
+    last_err = None
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+            return json.loads(raw.decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError, OSError) as err:
+            last_err = err
+            if attempt + 1 < retries:
+                time.sleep(1 + attempt)
+    raise RuntimeError(f"no se pudo descargar {url}: {last_err}")
+
+
+def fetch_catalog(url: str) -> dict:
+    return fetch_json(url)
+
+
+def pick_arm64_asset(app: dict) -> str | None:
+    systems = [str(s).lower() for s in (app.get("systems") or [])]
+    if "linux" not in systems:
+        return None
+    files = app.get("files") or {}
+    assets = app.get("assets") or {}
+    candidates = []
+    fl = files.get("linux")
+    if isinstance(fl, dict) and fl.get("name"):
+        candidates.append(str(fl["name"]))
+    al = assets.get("linux")
+    if isinstance(al, str) and al:
+        candidates.append(al)
+    for name in candidates:
+        if ARM_RE.search(name) and not BAD_RE.search(name):
+            return name
+    return None
+
+
+def _str_list(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        v = value.strip()
+        return [v] if v else []
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            if item is None:
+                continue
+            s = str(item).strip()
+            if s:
+                out.append(s)
+        return out
+    s = str(value).strip()
+    return [s] if s else []
+
+
+def normalize(app: dict, asset: str) -> dict:
+    app_id = str(app.get("id") or "")
+    repo = str(app.get("repo") or "")
+    return {
+        "id": app_id,
+        "name": str(app.get("name") or ""),
+        "game": str(app.get("game") or ""),
+        "repo": repo,
+        "version": str(app.get("version") or ""),
+        "tag": str(app.get("tag") or ""),
+        "asset": asset,
+        "page_url": f"https://recomplauncher.com/game/{app_id}" if app_id else "",
+        "repo_url": f"https://github.com/{repo}" if repo else "",
+        "released_at": str(app.get("released_at") or ""),
+        "downloads": app.get("downloads"),
+        "size": app.get("size"),
+        "blurb": str(app.get("blurb") or ""),
+        "description": str(app.get("description") or ""),
+        "needs": _str_list(app.get("needs")),
+        "features": _str_list(app.get("features")),
+        "tags": _str_list(app.get("tags")),
+        "handheld": app.get("handheld"),
+        "icon": str(app.get("icon") or ""),
+        "cover": str(app.get("cover") or ""),
+        "hero": str(app.get("hero") or ""),
+        "source": "catalog",
+        "github_tag": "",
+        "github_asset": "",
+        "github_url": "",
+        "github_assets": [],
+    }
+
+
+def build_filtered(catalog: dict) -> dict:
+    apps = catalog.get("apps") if isinstance(catalog, dict) else catalog
+    if not isinstance(apps, list):
+        apps = []
+    filtered = []
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        asset = pick_arm64_asset(app)
+        if asset:
+            filtered.append(normalize(app, asset))
+    filtered.sort(key=lambda x: ((x.get("name") or x.get("game") or "").lower(), x.get("id") or ""))
+    updated = ""
+    if isinstance(catalog, dict):
+        updated = str(catalog.get("updated") or "")
+    return {
+        "updated": updated,
+        "total": len(filtered),
+        "apps": filtered,
+    }
+
+
+def classify_asset(name: str) -> dict:
+    n = str(name or "")
+    lower = n.lower()
+    excluded = bool(BAD_RE.search(lower))
+    has_arm64 = bool(ARM_RE.search(lower))
+    has_armhf = bool(ARMHF_RE.search(lower))
+    has_linux_hint = bool(LINUX_HINT_RE.search(lower))
+    is_zip = lower.endswith(".zip")
+    sospechoso = bool(has_arm64 and is_zip and not has_linux_hint)
+    arm64_linux = bool(has_arm64 and has_linux_hint and not excluded and not has_armhf)
+    if has_arm64 and not has_linux_hint and not is_zip and not excluded and not has_armhf:
+        sospechoso = True
+        arm64_linux = False
+    if excluded:
+        arm64_linux = False
+    return {
+        "arm64_linux": arm64_linux,
+        "armhf": has_armhf,
+        "sospechoso": sospechoso,
+    }
+
+
+def normalize_repo(repo: str) -> str:
+    r = str(repo or "").strip()
+    r = re.sub(r'^https?://github\.com/', '', r, flags=re.I)
+    r = r.strip('/')
+    if r.endswith('.git'):
+        r = r[:-4]
+    parts = [p for p in r.split('/') if p]
+    if len(parts) >= 2:
+        return f"{parts[0]}/{parts[1]}"
+    return r
+
+
+def fetch_repo_releases(repo: str, refresh: bool = False) -> list[dict]:
+    repo = normalize_repo(repo)
+    if not repo or '/' not in repo:
+        raise RuntimeError(f"repo inválido: {repo!r}")
+    path = gh_cache_path(repo)
+    cached, age = load_cache(path)
+    if not refresh and cached is not None and age is not None and age < GH_CACHE_TTL:
+        releases = cached.get('releases') if isinstance(cached, dict) else cached
+        if isinstance(releases, list):
+            return releases
+    url = GH_PROXY_URL + "?repo=" + urllib.parse.quote(repo, safe='/')
+    try:
+        data = fetch_json(url)
+        releases = data if isinstance(data, list) else data.get('releases') if isinstance(data, dict) else None
+        if not isinstance(releases, list):
+            if isinstance(data, dict) and data.get('message'):
+                raise RuntimeError(str(data.get('message')))
+            raise RuntimeError("respuesta inesperada del proxy de GitHub")
+        save_cache(path, {"repo": repo, "fetched_at": int(time.time()), "releases": releases})
+        return releases
+    except Exception:
+        if cached is not None:
+            releases = cached.get('releases') if isinstance(cached, dict) else cached
+            if isinstance(releases, list):
+                return releases
+        raise
+
+
+def scan_repo_assets(repo: str, refresh: bool = False) -> dict:
+    repo = normalize_repo(repo)
+    releases = fetch_repo_releases(repo, refresh=refresh)
+    out_releases = []
+    arm64_assets = []
+    for rel in releases:
+        if not isinstance(rel, dict):
+            continue
+        tag = str(rel.get('tag_name') or rel.get('tag') or '')
+        assets = rel.get('assets') or []
+        rel_out = {"tag": tag, "assets": []}
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get('name') or '')
+            url = str(asset.get('browser_download_url') or asset.get('url') or '')
+            size = asset.get('size')
+            cls = classify_asset(name)
+            rel_out["assets"].append({
+                "name": name,
+                "url": url,
+                "size": size,
+                "arm64_linux": cls["arm64_linux"],
+                "armhf": cls["armhf"],
+                "sospechoso": cls["sospechoso"],
+            })
+            if cls["arm64_linux"]:
+                arm64_assets.append({"tag": tag, "name": name, "url": url, "size": size})
+        if rel_out["assets"]:
+            out_releases.append(rel_out)
+    return {"repo": repo, "releases": out_releases, "arm64_assets": arm64_assets}
+
+
+def emit_progress(text: str, progress: float) -> None:
+    payload = {"phase": "github", "text": text, "progress": max(0.0, min(1.0, float(progress)))}
+    print("POCKNIX:" + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def merge_deep_into_catalog(catalog_data: dict, deep_data: dict | None) -> dict:
+    if not isinstance(catalog_data, dict):
+        return catalog_data
+    apps = list(catalog_data.get("apps") or [])
+    by_id = {str(a.get("id") or ""): i for i, a in enumerate(apps) if isinstance(a, dict)}
+    for a in apps:
+        if isinstance(a, dict):
+            a.setdefault("source", "catalog")
+            a.setdefault("github_assets", [])
+            a.setdefault("github_tag", "")
+            a.setdefault("github_asset", "")
+            a.setdefault("github_url", "")
+    if not isinstance(deep_data, dict):
+        out = dict(catalog_data)
+        out["apps"] = apps
+        out["total"] = len(apps)
+        return out
+    for extra in (deep_data.get("apps") or []):
+        if not isinstance(extra, dict):
+            continue
+        eid = str(extra.get("id") or "")
+        if not eid:
+            continue
+        if eid in by_id:
+            idx = by_id[eid]
+            cur = apps[idx]
+            if isinstance(cur, dict):
+                gh_assets = extra.get("github_assets") or cur.get("github_assets") or []
+                cur["github_assets"] = gh_assets
+                if extra.get("github_asset") and not cur.get("github_asset"):
+                    cur["github_asset"] = extra.get("github_asset")
+                if extra.get("github_tag") and not cur.get("github_tag"):
+                    cur["github_tag"] = extra.get("github_tag")
+                if extra.get("github_url") and not cur.get("github_url"):
+                    cur["github_url"] = extra.get("github_url")
+        else:
+            apps.append(extra)
+            by_id[eid] = len(apps) - 1
+    def sort_key(a):
+        src = 0 if str(a.get("source") or "catalog") == "catalog" else 1
+        name = str(a.get("name") or a.get("game") or "").lower()
+        return (src, name, str(a.get("id") or ""))
+    apps.sort(key=sort_key)
+    out = dict(catalog_data)
+    out["apps"] = apps
+    out["total"] = len(apps)
+    out["deep_updated"] = deep_data.get("deep_updated") or deep_data.get("updated") or ""
+    out["deep_total"] = deep_data.get("deep_total") or len(deep_data.get("apps") or [])
+    return out
+
+
+def build_deep(catalog: dict, scope: str = "linux", limit: int = 0, refresh_gh: bool = False) -> dict:
+    apps = catalog.get("apps") if isinstance(catalog, dict) else catalog
+    if not isinstance(apps, list):
+        apps = []
+    candidates = []
+    seen_repos = set()
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        repo = normalize_repo(str(app.get("repo") or ""))
+        if not repo or '/' not in repo or repo in seen_repos:
+            continue
+        systems = [str(s).lower() for s in (app.get("systems") or [])]
+        has_linux = "linux" in systems
+        already_arm64 = pick_arm64_asset(app) is not None
+        if scope == "linux":
+            is_candidate = has_linux and not already_arm64
+        else:
+            is_candidate = not already_arm64
+        if not is_candidate:
+            continue
+        seen_repos.add(repo)
+        candidates.append(app)
+    if limit and limit > 0:
+        candidates = candidates[:limit]
+
+    total = len(candidates)
+    discovered = []
+    checked = 0
+
+    def work(app):
+        repo = normalize_repo(str(app.get("repo") or ""))
+        scan = scan_repo_assets(repo, refresh=refresh_gh)
+        return app, scan
+
+    max_workers = 3
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futures = {ex.submit(work, app): app for app in candidates}
+        for fut in as_completed(futures):
+            checked += 1
+            app = futures[fut]
+            repo = normalize_repo(str(app.get("repo") or ""))
+            try:
+                _app, scan = fut.result()
+                arm_assets = scan.get("arm64_assets") or []
+                if arm_assets:
+                    base = normalize(_app, arm_assets[0]["name"])
+                    base["source"] = "github"
+                    base["github_tag"] = str(arm_assets[0].get("tag") or "")
+                    base["github_asset"] = str(arm_assets[0].get("name") or "")
+                    base["github_url"] = str(arm_assets[0].get("url") or "")
+                    base["github_assets"] = arm_assets
+                    if not base.get("asset"):
+                        base["asset"] = base["github_asset"]
+                    discovered.append(base)
+                emit_progress(f"Revisando {checked}/{total}: {repo}", checked / total if total else 1.0)
+            except Exception:
+                emit_progress(f"Error {checked}/{total}: {repo}", checked / total if total else 1.0)
+
+    discovered.sort(key=lambda x: ((x.get("name") or x.get("game") or "").lower(), x.get("id") or ""))
+    return {
+        "deep_updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "deep_total": len(discovered),
+        "scope": scope,
+        "scanned_repos": total,
+        "apps": discovered,
+    }
+
+def load_catalog_data(url: str, refresh: bool) -> tuple[dict | None, str | None]:
+    path = cache_path()
+    cached, age = load_cache(path)
+    cache_fresh = cached is not None and age is not None and age < CACHE_TTL
+    if not refresh and cache_fresh:
+        return cached, None
+    try:
+        catalog = fetch_catalog(url)
+        data = build_filtered(catalog)
+        save_cache(path, data)
+        return data, None
+    except Exception as err:
+        if cached is not None:
+            return cached, None
+        return None, str(err)
+
+
+def load_deep_cache() -> dict | None:
+    data, _age = load_cache(deep_cache_path())
+    if isinstance(data, dict) and isinstance(data.get("apps"), list):
+        return data
+    return None
+
+
+def cmd_repo(args) -> int:
+    try:
+        data = scan_repo_assets(args.repo, refresh=bool(args.refresh_gh))
+        print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+        return 0
+    except Exception as err:
+        print(json.dumps({"repo": normalize_repo(args.repo), "error": str(err), "releases": [], "arm64_assets": []}, ensure_ascii=False))
+        return 1
+
+
+def cmd_deep(args) -> int:
+    catalog_data, err = load_catalog_data(args.url, refresh=bool(args.refresh))
+    if catalog_data is None:
+        print(json.dumps({"error": err or "no se pudo cargar catálogo", "updated": "", "total": 0, "apps": []}, ensure_ascii=False))
+        return 1
+    # cargar catálogo completo original para escaneo (necesitamos systems/repos de todas las apps)
+    catalog_raw = None
+    cached_raw, age_raw = load_cache(cache_dir() / "catalog-raw.json")
+    if not args.refresh and cached_raw is not None and age_raw is not None and age_raw < CACHE_TTL:
+        catalog_raw = cached_raw
+    else:
+        try:
+            catalog_raw = fetch_catalog(args.url)
+            save_cache(cache_dir() / "catalog-raw.json", catalog_raw)
+        except Exception:
+            catalog_raw = cached_raw
+    if catalog_raw is None:
+        # fallback: escanear sobre apps ya filtradas no tiene sentido, pero evita fallo duro
+        catalog_raw = {"apps": catalog_data.get("apps", [])}
+
+    deep = build_deep(catalog_raw, scope=args.deep_scope, limit=int(args.limit or 0), refresh_gh=bool(args.refresh_gh))
+    save_cache(deep_cache_path(), deep)
+    merged = merge_deep_into_catalog(catalog_data, deep)
+    print(json.dumps(merged, ensure_ascii=False, separators=(",", ":")))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Catálogo de recomps ARM64 para CalvOS")
+    parser.add_argument("--json", action="store_true", help="Imprime el JSON filtrado en stdout")
+    parser.add_argument("--refresh", action="store_true", help="Fuerza la descarga del catálogo desde la red")
+    parser.add_argument("--url", default=CATALOG_URL, help=argparse.SUPPRESS)
+    parser.add_argument("--repo", help="Escanea un repo OWNER/REPO vía proxy gh.php")
+    parser.add_argument("--deep", action="store_true", help="Escanea repos Linux del catálogo buscando assets ARM64 en GitHub")
+    parser.add_argument("--deep-scope", choices=["linux", "all"], default="linux", help="Ámbito del escaneo deep")
+    parser.add_argument("--limit", type=int, default=0, help="Limita repos a escanear en modo deep (0 = sin límite)")
+    parser.add_argument("--refresh-gh", action="store_true", help="Fuerza refresco de caché gh.php")
+    args = parser.parse_args(argv)
+
+    if args.repo:
+        return cmd_repo(args)
+
+    if args.deep:
+        return cmd_deep(args)
+
+    data, err = load_catalog_data(args.url, refresh=bool(args.refresh))
+    if data is None:
+        msg = err or "error desconocido"
+        if args.json:
+            print(json.dumps({"error": msg, "updated": "", "total": 0, "apps": []}, ensure_ascii=False))
+        else:
+            print(f"error: {msg}", file=sys.stderr)
+        return 1
+
+    # fusionar deep cacheado si existe (modo normal --json)
+    deep = load_deep_cache()
+    data = merge_deep_into_catalog(data, deep)
+
+    if not isinstance(data, dict) or "apps" not in data:
+        if not args.refresh:
+            data2, _err2 = load_catalog_data(args.url, refresh=True)
+            if data2 is not None:
+                data = merge_deep_into_catalog(data2, load_deep_cache())
+        if not isinstance(data, dict) or "apps" not in data:
+            data = {"updated": "", "total": 0, "apps": []}
+
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(f"total={data.get('total', 0)} updated={data.get('updated', '')}")
+        print(f"cache={cache_path()}")
+        if data.get('deep_updated'):
+            print(f"deep_updated={data.get('deep_updated')} deep_total={data.get('deep_total', 0)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,5 +1,5 @@
 [Unit]
-Description=AYN Odin 3 Portal dock USB host + DP Pin Assignment C
+Description=AYN Odin 3 Portal dock USB host + DP altmode
 After=multi-user.target
 
 [Service]

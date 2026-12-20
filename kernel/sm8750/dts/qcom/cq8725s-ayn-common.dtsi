@@ -976,6 +976,10 @@
 	status = "okay";
 };
 
+&mdss_dp0_out {
+	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000 8100000000>;
+};
+
 &mdss_dsi0 {
 	vdda-supply = <&vreg_l3g_1p2>;
 
@@ -1484,6 +1488,7 @@
 };
 
 &usb {
+	mode-switch;
 	status = "okay";
 };
 
