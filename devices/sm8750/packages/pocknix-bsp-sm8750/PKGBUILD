@@ -68,7 +68,11 @@ pkgver=0.2.0
 #   pantalla apagada) y 0007 (mapas de canal activos de audioreach).
 # -75 (15/12/2026): pocknix-dock-display solo en escritorio; en modo juego no lanza kscreen-doctor (evita core dumps).
 # -76: CDSP/NPU runtime (fastrpc + pocknix-hexagon-dsp-sm8750), portado de Armada.
-pkgrel=76
+# -77 (20/12/2026): dock Portal altmode estandar con HBR3/USB3 (sin force_dp ni disable SS), audio EQ/DP sin conflicto.
+# -78 (20/12/2026): dock Portal fuerza Pin D (2 carriles DP + USB3) antes del rol host; sin disable SS.
+# -79 (20/12/2026): dock-mode acepta data_role "[host] device" (antes solo host*).
+# -80 (20/12/2026): vuelve a altmode estandar C (4 carriles DP + USB2 + carga rapida); se descarta force D porque en este dock no da EDID/PD.
+pkgrel=80
 pkgdesc="CalvOS board support: SM8750 family (AYN Odin 3, KONKR Pocket FIT Elite) — board dispatch, input maps, audio UCM + Odin 3 daemons (OLED care, buttons, power/thermal, MangoHud toggle, splash, Steam UI watchdog, SteamOS session-manager shim)"
 install=pocknix-bsp-sm8750.install
 arch=('any')
@@ -245,9 +249,9 @@ package() {
   install -Dm644 "${sd}/audio/10-pocknix-latency.conf" \
     "${pkgdir}/etc/pipewire/pipewire.conf.d/10-pocknix-latency.conf"
 
-  # --- dock/DP Portal: USB host + DP Pin Assignment C + USB2 ---------------
+  # --- dock/DP Portal: USB host + DP altmode estandar HBR3 + USB3 + carga ---
   # The Portal's redriver/PHY cannot do DP C + USB3 without killing xHCI;
-  # keep the dock on C + USB2 and leave the Odin 3 path untouched (guards).
+  # altmode estandar (HBR3 + USB3); la Odin 3 queda intacta (guards).
   install -Dm755 "${sd}/tools/pocknix-dock-mode"                 "${bin}/pocknix-dock-mode"
   install -Dm755 "${sd}/audio/pocknix-dp-audio"                  "${bin}/pocknix-dp-audio"
   install -Dm644 "${sd}/systemd/pocknix-dock-mode.service"       "${pkgdir}/usr/lib/systemd/system/pocknix-dock-mode.service"
@@ -355,12 +359,10 @@ package() {
   install -Dm644 "${sd}/udev/70-pocknix-power-profile.rules" \
     "${pkgdir}/usr/lib/udev/rules.d/70-pocknix-power-profile.rules"
 
-  # Dock / DisplayPort AltMode (PR ROCKNIX #3509): fuerza DP cuando aparece el Billboard
-  # USB-C de un dock con alimentacion, y lo suelta al desconectarlo.
+  # Dock / DisplayPort AltMode legado (Odin 3): fuerza DP via force_dp. La Portal
+  # NO lo usa: altmode estandar con HBR3 (2 carriles DP + USB3) y carga por PD.
   install -Dm644 "${sd}/udev/80-sm8750-typec-dp.rules" \
     "${pkgdir}/usr/lib/udev/rules.d/80-sm8750-typec-dp.rules"
-  install -Dm644 "${sd}/udev/83-pocknix-usb2-disable-ss.rules" \
-    "${pkgdir}/usr/lib/udev/rules.d/83-pocknix-usb2-disable-ss.rules"
 
   # Audio por USB (gafas AR, docks con audio, DACs): prioridad por encima del altavoz.
   install -Dm644 "${sd}/wireplumber/60-sm8750-usb-audio.conf" \
