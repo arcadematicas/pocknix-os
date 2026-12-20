@@ -2,14 +2,16 @@
 # Dos entradas QML: Welcome.qml (asistente) y Tools.qml (servicios de red). EL launcher decide
 # cual cargar; el host de pocknix-ui sigue recibiendo una sola ruta.
 # pkgrel 2: Welcome reestilizado con tarjetas y badges al estilo de Tools; lógica intacta.
+# pkgrel 3: Tools completo (servicios, sistema, mantenimiento, juegos/emulación) y entrada --welcome.
+# pkgrel 4: sin error visible si la capa de emulación no está instalada (pocknix-roms-init ausente).
 pkgname=calvos-control
 pkgver=0.1.0
-pkgrel=2
+pkgrel=4
 pkgdesc="CalvOS Control: asistente de primer arranque y panel de servicios sobre pocknix-ui"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
 license=('GPL-2.0-or-later')
-depends=('pocknix-ui' 'networkmanager' 'pocknix-tools')
+depends=('pocknix-ui' 'networkmanager' 'pocknix-tools' 'calvos-welcome' 'konsole' 'kdialog')
 
 package() {
   install -Dm755 "${startdir}/calvos-control" "${pkgdir}/usr/bin/calvos-control"

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=CalvOS Control
-Comment=Panel de CalvOS: red y servicios
+Comment=Panel de CalvOS: servicios, sistema, mantenimiento y juegos
 Exec=/usr/bin/calvos-control --tools
 TryExec=/usr/bin/calvos-control
 Icon=preferences-system

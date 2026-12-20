@@ -14,7 +14,7 @@ case "${1:-}" in
     cat <<'HELP'
 Uso: calvos-control [--welcome | --tools]
 
-  --tools (o sin opciones)  Panel de CalvOS Control: red y servicios.
+  --tools (o sin opciones)  Panel de CalvOS Control: servicios, sistema, mantenimiento y juegos.
   --welcome                 Asistente de primer arranque (red, energía, servicios, mando).
   -h, --help                Muestra esta ayuda.
 
