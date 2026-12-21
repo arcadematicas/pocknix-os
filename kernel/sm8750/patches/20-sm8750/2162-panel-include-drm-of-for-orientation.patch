@@ -1,0 +1,25 @@
+Subject: [PATCH] drm/panel: include drm_of.h for drm_of_get_panel_orientation
+
+Linux 7.3 moved the panel orientation helper to drm_of.h.
+Rebased for 7.3.10.
+---
+--- a/drivers/gpu/drm/panel/panel-ar14-144hz.c
++++ b/drivers/gpu/drm/panel/panel-ar14-144hz.c
+@@ -14,6 +14,7 @@
+ #include <drm/display/drm_dsc_helper.h>
+ #include <drm/drm_mipi_dsi.h>
+ #include <drm/drm_modes.h>
++#include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
+ #include <drm/drm_probe_helper.h>
+ 
+--- a/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
++++ b/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
+@@ -22,6 +22,7 @@
+ #include <drm/drm_crtc.h>
+ #include <drm/drm_mipi_dsi.h>
+ #include <drm/drm_modes.h>
++#include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
+ 
+ struct panel_info {
