@@ -9,11 +9,12 @@
 # BTN_BACK -> gamepad QuickAccess, BTN_MODE -> Guide, and the composite device targets `deck` +
 # `keyboard` so Steam Input sees a Steam-native pad.
 #
-# Suspend: the cmdline pins mem_sleep_default=deep (31/10/2026). s2idle was the old default on the
-# strength of "deep wedges this SoC", but it was never measured: deep gives 0.14 %/h over 13h31m
-# against 0.44 %/h with s2idle, and survives the short-touch wake. The 2122/2123 GMU fixes and the
-# ath12k PCI hook in sleep/zz-wifi are what made resume reliable, so no sleep.conf.d drop-in is
-# needed (unlike sm8550, whose s2idle pin lives in the BSP).
+# Suspend: kernel-next 7.3.10-2 pins mem_sleep_default=s2idle (22/12/2026), matching
+# Kettle/Armada on 7.3. With the Kettle/Armada suspend fixes (SoCCP managed, 0044/0521 out,
+# grep fix 7.3 crypto/WSA/pcie wake) two RTC s2idle cycles on the Portal resumed cleanly
+# (same boot_id, screen, KWin, WiFi, rootfs). Deep resumed but ath12k flapped afterwards.
+# zz-wifi/zzz-wifi-recover are no longer installed on this branch (the 7.2 workaround removed
+# the PCI device and broke on 7.3); zzz-sensors-settle is the Kettle hook for early suspends.
 #
 # pocknix-firmware-sm8750 is a REAL dep (mirrors pocknix-bsp-sm8550): it rides this dep edge to
 # the fleet. `-Syu` never installs a package NAME that is not in the dependency graph, so the
@@ -72,7 +73,7 @@ pkgver=0.2.0
 # -78 (20/12/2026): dock Portal fuerza Pin D (2 carriles DP + USB3) antes del rol host; sin disable SS.
 # -79 (20/12/2026): dock-mode acepta data_role "[host] device" (antes solo host*).
 # -80 (20/12/2026): vuelve a altmode estandar C (4 carriles DP + USB2 + carga rapida); se descarta force D porque en este dock no da EDID/PD.
-pkgrel=80
+pkgrel=81
 pkgdesc="CalvOS board support: SM8750 family (AYN Odin 3, KONKR Pocket FIT Elite) — board dispatch, input maps, audio UCM + Odin 3 daemons (OLED care, buttons, power/thermal, MangoHud toggle, splash, Steam UI watchdog, SteamOS session-manager shim)"
 install=pocknix-bsp-sm8750.install
 arch=('any')
@@ -377,8 +378,8 @@ package() {
   # Hooks de suspend: InputPlumber suelta el mando virtual (vhci) y la radio WiFi
   # se apaga antes de dormir; la regla udev deja el PCIe de la WiFi en power/control=auto.
   install -Dm755 "${sd}/sleep/zz-inputplumber" "${pkgdir}/usr/lib/systemd/system-sleep/zz-inputplumber"
-  install -Dm755 "${sd}/sleep/zz-wifi"        "${pkgdir}/usr/lib/systemd/system-sleep/zz-wifi"
-  install -Dm755 "${sd}/sleep/zzz-calvos-wifi-recover" "${pkgdir}/usr/lib/systemd/system-sleep/zzz-calvos-wifi-recover"
+  # 7.3/Kettle: ath12k resumes without removing the PCI device; zz-wifi/zzz-recover quedan fuera
+  install -Dm755 "${sd}/sleep/zzz-sensors-settle" "${pkgdir}/usr/lib/systemd/system-sleep/zzz-sensors-settle"
   # 69: pocknix-hph-level retirado (numids obsoletos; el volumen va por el cap
   # digital RX 0 dB + UCM). El binario y el servicio ya no se instalan.
   install -Dm644 "${sd}/sleep/99-wifi-pm.rules" "${pkgdir}/usr/lib/udev/rules.d/99-wifi-pm.rules"

@@ -1025,8 +1025,9 @@
 };
 
 &pcieport0 {
-	/* s2idle: WAKE# es active-low; con HIGH el host PCIe no deja bajar el link (de armada 431bf57) */
-	wake-gpios = <&tlmm 104 GPIO_ACTIVE_LOW>;
+	/* Linux 7.3 arma wake-gpios como IRQ de wakeup activo por defecto; Kettle lo quita
+	 * para que la WiFi no despierte el equipo (WAKE# gpio104). */
+	/delete-property/ wake-gpios;
 	reset-gpios = <&tlmm 102 GPIO_ACTIVE_LOW>;
 
 	wifi@0 {
@@ -1537,4 +1538,30 @@
 	firmware-name = "qcom/sm8750/ayn/odin3/cdsp.mbn",
 			"qcom/sm8750/ayn/odin3/cdsp_dtb.mbn";
 	status = "okay";
+};
+
+
+/* ===== Ajustes 7.3 / Kettle para suspensión y s2idle en SM8750 ===== */
+/* QCE no tiene driver desde 7.3; dejarlo enabled mantiene DDR al máximo y bloquea CX/AOSS/DDR collapse */
+&crypto {
+	status = "disabled";
+};
+
+/* 7.3 hizo wakeup-source al controlador USB; mantener solo botón de encendido como wake */
+&usb {
+	/delete-property/ wakeup-source;
+};
+
+/* AWS/WSA no se usan (altavoces por AW88166 en MI2S); bound mantiene el ADSP despierto en s2idle */
+&lpass_wsa2macro {
+	status = "disabled";
+};
+
+&lpass_wsamacro {
+	status = "disabled";
+};
+
+/* Red CoreSight TNOC: guardia extra para fw_devlink de PCIe/WiFi */
+&{/soc@0/tn@109ab000} {
+	status = "disabled";
 };

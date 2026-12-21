@@ -22,7 +22,7 @@ pkgname=linux-pocknix-sm8750
 # pkgrel 22: SoCCP (D3). 23/24: pwm-fan sin cooling-cells. 25: 2121 (mangohud: CHARGE_NOW desde
 # el coulomb counter). 26: fuera el iris 0021 (redundante con el 0024, que es superset y ya
 # define iris_dec_low_latency); era el que dejaba .rej en iris_ctrls/iris_hfi_gen2.
-pkgver=7.2.15
+pkgver=7.3.10
 # pkgrel 8 (25/11): "suspend-safe". Fuera 0620-0624 (dock/DP AltMode: typec, pmic-glink, audio DP),
 # 2170/2171 (GPU A830: poll termico y perfmode_bw) y el 9999 vuelve al de 7.2.15-1; tambien se quitan
 # del DTS el conector pmic-glink (try-power-role=sink) y mdss_dp0_out. Nada de ese lote se valido con
@@ -40,7 +40,9 @@ pkgver=7.2.15
 # pkgrel 29 (20/12/2026): HBR3 en mdss_dp0_out (Armada #858) + 0627-0632 (DP-only/USB/xHCI) para Dock Portal USB3 + carga. 0623 queda solo UCSI.
 # pkgrel 30 (20/12/2026): fuera 0906 (invertia USB_CHARGE_ENABLE); el firmware stock Portal 9130mAh usa polaridad normal activa-alta.
 # pkgrel 31 (20/12/2026): 0907 permite escribir input_current_limit de qcom-battmgr-usb (para subir el limite SDP 1.5A con el dock).
-pkgrel=31
+# pkgrel 2 (rama kernel-next, 22/12/2026): SOLO PRUEBA en Portal; Linux 7.3.10 + stack
+# rebasado (197 parches; 24 en 90-disabled). No publicar hasta validar arranque/audio/DP/suspension.
+pkgrel=2
 pkgdesc="SM8750 kernel (stock ${pkgver} + ROCKNIX patch stack, SoC board dtbs) — packaged from 'make kernel' output"
 arch=('aarch64')
 url="https://github.com/shuuri-labs/pocknix-os"

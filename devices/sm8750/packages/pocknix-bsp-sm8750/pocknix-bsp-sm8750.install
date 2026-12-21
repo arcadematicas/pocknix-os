@@ -28,5 +28,5 @@ _reset_portal_rotation_seed() {
     esac
 }
 
-post_install() { _rebuild_bootimg; _reset_portal_rotation_seed; systemctl enable --now pocknix-deckstation-guard.timer >/dev/null 2>&1 || true; systemctl enable odin3-charge-led.service >/dev/null 2>&1 || true; systemctl enable pocknix-fake-suspend.service >/dev/null 2>&1 || true;}
-post_upgrade() { _rebuild_bootimg; _reset_portal_rotation_seed; systemctl enable --now pocknix-deckstation-guard.timer >/dev/null 2>&1 || true; systemctl enable odin3-charge-led.service >/dev/null 2>&1 || true; systemctl enable pocknix-fake-suspend.service >/dev/null 2>&1 || true;}
+post_install() { _rebuild_bootimg; _reset_portal_rotation_seed; systemctl enable --now pocknix-deckstation-guard.timer >/dev/null 2>&1 || true; systemctl enable odin3-charge-led.service >/dev/null 2>&1 || true;}
+post_upgrade() { _rebuild_bootimg; _reset_portal_rotation_seed; systemctl enable --now pocknix-deckstation-guard.timer >/dev/null 2>&1 || true; systemctl enable odin3-charge-led.service >/dev/null 2>&1 || true;}
