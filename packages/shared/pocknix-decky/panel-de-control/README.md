@@ -103,6 +103,8 @@ cuando OptiScaler registra su inicialización o confirma la creación del contex
 Si el registro omite la variante, consulta la marca de agua de OptiScaler para identificar FSR4-i8
 (INT8), FSR4-i8-2 (INT8 RDNA2), FSR4L-i8 (INT8 Lite) o FSR3.
 En juegos DirectX 12 compatibles con DLSS Frame Generation, puedes elegir HelixSR-FG ×2 junto a Apex ANR. Activa DLSS Frame Generation dentro del juego.
+
+En Linux x86-64 puedes elegir Mako 5.9, **Lossless Scaling 4** (el modelo LSFG 4 con Mako 5.9 y tu copia de Lossless Scaling), Mako 4.6 Lossless o Lossless Scaling 3.1. Steam solo instala una versión de Lossless Scaling a la vez: Panel pone la que necesita cada opción, espera la descarga y pasa contigo los juegos que dependían de la otra versión. Mako 5.9 usa su propio modelo y no depende de Lossless Scaling. El HUD puede mostrar el generador, su multiplicador y los FPS base del juego.
 [Notas de OptiScaler 0.9.5](https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5)
 En Linux, los perfiles compatibles con un plan Vulkan ofrecen Vulkan nativo en Avanzado. Es un
 ajuste experimental que usa el controlador Vulkan disponible. Al apagarlo recuperas el puente D3D12.
@@ -144,6 +146,7 @@ tele que sigue sonando mientras juegas. Más abajo te lo cuento.
 el propio Panel. La ficha de Cromo muestra el carrusel de carátulas y los atajos para jugar y ver
 los detalles de cada juego. Los que están en acceso anticipado salen con la etiqueta Early y se instalan
 desde su zip. Los temas compatibles pueden mostrar tu modelo de portátil en pantalla.
+En los ajustes de los temas compatibles, **Detalles del juego** agrupa los datos que puedes mostrar en la ficha.
 Si las carátulas de Cromo cambian sin deslizarse o Duo no anima los menús o la pantalla de carga, abre el escudo de Temas para comprobar si Steam detecta movimiento reducido.
 Panel evita una pantalla negra al volver al menú rápido tras activar Duo con Decky. Con Duo 0.9.0 también conserva Inicio mientras aplica los cambios de aspecto.
 
@@ -253,11 +256,25 @@ Si tienes un equipo que yo no tengo, tus reportes son lo que más me ayuda a pul
 
 ## 🔒 Privacidad
 
-Panel aprende de cómo juegas para afinar sus sugerencias, pero todo se queda en tu equipo. Puedes
-desactivarlo o borrarlo cuando quieras desde Ajustes.
+El aprendizaje para ajustar las sugerencias se guarda en tu equipo. Puedes desactivarlo o borrarlo desde Ajustes.
+
+**Ajustes → Analíticas de uso** está activado por defecto. Panel de Control envía a PostHog (UE)
+las funciones utilizadas, resultados, errores, modelo, sistema, versiones, temas y si hay un juego
+abierto. Un identificador por instalación permite seguir sesiones y relacionarlas con un reporte
+que envíes. El reporte incluye una referencia a la última sesión enviada desde que abriste Panel,
+si está disponible. No se envían nombres de juegos, texto de reportes ni grabaciones de pantalla a PostHog.
+Al desactivar la opción se descartan los eventos pendientes y se detiene el envío.
+Si falla el guardado, el envío sigue detenido durante esa sesión. Reintenta guardar antes de reiniciar.
+
+En Decky, la analítica incluye la duración de las operaciones y, cuando se conocen, los valores anteriores,
+solicitados y observados del TDP, núcleos activos, TDP automático, audio, CPU Boost y SMT.
+Panel de Control agrupa las acciones en archivos JSONL locales. Envía cada lote a los 15 minutos
+o antes si cambia el contexto, se alcanza el límite de 128 KB o se detecta un fallo urgente.
+Los lotes pendientes sobreviven a reinicios. Se eliminan tras la confirmación del envío y
+se descartan al procesar la cola si superan siete días o si hace falta espacio para respetar los 5 MB.
 
 Si pones la escena del tiempo en la pantalla JSAUX PIXEL, Panel consulta en Open-Meteo el tiempo
-de la ciudad que eliges. Es lo único que sale del equipo, y solo mientras esa escena está puesta.
+de la ciudad que eliges mientras esa escena está puesta.
 Si pulsas «Usar mi ubicación» al buscar ciudad, Panel pregunta a ipwho.is una ciudad aproximada
 según tu IP, solo esa vez.
 

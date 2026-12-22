@@ -5,12 +5,13 @@
 pkgbase=mesa
 pkgname=(mesa vulkan-freedreno)
 epoch=2
-pkgver=26.3.1
-# Tarball de release 26.3.1 (2026-11-18): primer point release de la 26.3, ~200 fixes
+pkgver=26.3.2
+# Tarball de release 26.3.2 (2026-12-21): point release de la 26.3.
 # (Turnip tu/autotune, freedreno a5xx, ir3). Antes: snapshot de mesa main 26.3.0-devel.
-_srcver=26.3.1
-pkgrel=2
-pkgdesc="Mesa 26.3.1 trimmed for the RP6/SM8550: freedreno GL + turnip Vulkan, cortex-x3 tuned"
+_srcver=26.3.2
+# 22/12/2026: 26.3.2 + parche 0025 rebasado; parches Armada 0021-0034 siguen aplicando.
+pkgrel=1
+pkgdesc="Mesa 26.3.2 trimmed for the RP6/SM8550: freedreno GL + turnip Vulkan, cortex-x3 tuned"
 arch=('aarch64')
 url="https://www.mesa3d.org/"
 license=("MIT AND BSD-3-Clause AND SGI-B-2.0")
@@ -38,12 +39,12 @@ source=("https://archive.mesa3d.org/mesa-${_srcver}.tar.xz"
         "0033-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch"
         "0034-freedreno-align-ubwc-images-to-32-kib-on-a650.patch"
 )
-sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+sha256sums=('a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d'
             '99ef9e9d4b4855a5b932c880d74ec65101690013a326e3aeed3f37ebd1b39558'
             '10f84c32d5c830a36bfcc9b58e762c2678f55131ff74cbb495ea0aabc9ea0625'
             'bfb5da7c0c6e4bf9382dae6a5262bbc65b914f5dd0c412e1d8d3033124533194'
             'ec90c78aa41d6268310ba7100c0280c2a0a08348998fd43419b763623975fb2b'
-            '4d7abc7447a8ef8c651b343b8e061421a49c48b085e30ce9a828e61231edbab8'
+            'ce46a08be3225a269b22ce947b7422016c2972098926c4d2b0d13364160b99cf'
             '88f6d7fa3894508e8f75abdf045773a5423777e05042e79c67bf951e43a3aeef'
             'b57a03d63f9b34501551ecb62e5fc59ed4432e04b4cbfff8b39b5f9aa2e22c31'
             '9922594285e21ce7bc0e1879e1d5c2bb0db50077b1161affeaff2b5c3dfd5635'

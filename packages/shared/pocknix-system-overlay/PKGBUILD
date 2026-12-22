@@ -16,7 +16,8 @@ pkgver=0.1.0
 # 19: Panel 0.111.0: parche ARM MAKO rebasado y copiado al rootfs.
 # 18: Panel 0.104.0: parche ARM MAKO rebasado y copiado al rootfs.
 # 17: Panel 0.102.0: parche ARM MAKO rebasado y copiado al rootfs.
-pkgrel=19
+# 20: Panel 0.116.0: parche ARM MAKO rebasado y copiado al rootfs.
+pkgrel=20
 pkgdesc="Nuestros ficheros de sistema (perfil del panel gamescope, reglas udev, pipewire, diag/oobe)"
 arch=('any')
 url="https://github.com/arcadematicas/pocknix-odin3-support"

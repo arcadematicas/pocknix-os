@@ -1,4 +1,5 @@
 # Notas de pocknix sobre el plugin vendido "Panel de Control"
+- **v0.116.0** (release `panel-de-control-v0.116.0`, publicada el 2026-12-21), re-vendorizada el 22/12 desde `Panel.de.Control.zip`; parche ARM MAKO rebasado a `mako.py` de 0.116 (LSFG4/shaders 5.9 desactivados en ARM, motor 5 ARM 5.0.0 intacto).
 
 - **v0.111.0** (release `panel-de-control-v0.111.0`, publicada el 2026-12-16 19:07), re-vendorizada el 17/12; parche ARM MAKO rebasado a `mako.py` 0.111.0 (shaders vkBasalt no disponibles en la build ARM Ken5998 v5.0.0; se mantiene motor 5/ARM). Trae instalación automática de mods de escalado y parámetros de Steam, más escaladores y arreglos de mando/ventilador/pantalla.
 - **v0.110.0** (release `panel-de-control-v0.110.0`, publicada el 2026-12-15 18:12), re-vendorizada el 16/12; parche ARM MAKO aplica limpio sobre `mako.py` 5.5.0.
