@@ -1,0 +1,28 @@
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 6ebaa8f..389d790 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4679,6 +4679,23 @@ pick_primary_focus_and_override(
+ found:;
+ 	}
+ 
++	static const uint32_t s_fallbackAppID = []() {
++		const char *e = getenv( "GAMESCOPE_FALLBACK_APPID" );
++		return e ? (uint32_t)strtoul( e, nullptr, 0 ) : 0u;
++	}();
++	if ( !focus && s_fallbackAppID )
++	{
++		for ( steamcompmgr_win_t *fallback_window : vecPossibleFocusWindows )
++		{
++			if ( fallback_window->appID == s_fallbackAppID )
++			{
++				focus = fallback_window;
++				localGameFocused = true;
++				break;
++			}
++		}
++	}
++
+ 	if ( !focus && ( !globalFocus || !controlledFocus ) )
+ 	{
+ 		if ( !vecPossibleFocusWindows.empty() )
