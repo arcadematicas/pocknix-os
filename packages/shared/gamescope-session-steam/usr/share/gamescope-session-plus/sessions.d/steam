@@ -211,7 +211,6 @@ ${GS_CURSOR} \
 --backend drm \
 --force-orientation ${ORIENTATION} \
 ${GS_OUTPUT[*]} \
---fake-output-mm ${FAKE_OUTPUT_MM} \
 --default-touch-mode ${TOUCH_MODE} \
 --rotated-output-max-height ${_PN_ROTATE_MAX_H} \
 --steam"

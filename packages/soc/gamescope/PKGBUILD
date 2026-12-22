@@ -1,8 +1,11 @@
 # gamescope (pocknix) — base Valve 3.17.1 (1058731) + upstream pocknix + nuestros parches.
 #
 # Rebase 2026-12-22: base subida de OGC 3.16.31 (afd6eac6) a Valve 3.17.1 (1058731efb46f634d3cec0b354aa2d40ad85b5df),
-# conservando HDR y funcionalidades propias. Los 12 parches upstream pocknix se aplican primero;
+# conservando HDR y funcionalidades propias. Los parches upstream pocknix se aplican primero;
 # luego los nuestros rebasados sobre esa base.
+# 0012/0013 de libliftoff (zpos/ENODEV) NO se aplican: ya provocaron crash/abort con la base
+# OGC 3.16 (commit b5c11d3b) y reproducen SIGSEGV al arrancar en Valve 3.17.1; quedan en el
+# directorio como referencia hasta diagnosticar la aserción de libliftoff.
 #
 # NOTA: la serie DRM lease original (--lease-connector / --drm-lease-client / drm-lease-v1,
 # parches 0011-0016 + 0022/0023) NO está incluida: Valve 3.17.1 no trae la infraestructura
@@ -12,7 +15,7 @@
 pkgname=gamescope
 epoch=1
 pkgver=3.17.1.rocknix.20261203.1058731
-pkgrel=1
+pkgrel=3
 _commit=1058731efb46f634d3cec0b354aa2d40ad85b5df
 install=gamescope.install
 pkgdesc="SteamOS session compositing WM — Valve 3.17.1 + pocknix upstream + HDR/Portal patches"
@@ -37,8 +40,6 @@ source=("gamescope::git+https://github.com/ValveSoftware/gamescope.git#commit=${
         'upstream-0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest.patch'
         'upstream-0009-steamcompmgr-run-SGSR-when-FSR-is-requested-on-SDR-content.patch'
         'upstream-0011-steamcompmgr-skip-identity-colour-LUTs-in-the-composite.patch'
-        'upstream-0012-libliftoff-treat-enodev-as-no-fit.patch'
-        'upstream-0013-libliftoff-give-planes-the-layer-zpos.patch'
         'upstream-0014-steamcompmgr-report-wayland-windows-to-steam.patch'
         'upstream-0015-wlserver-pass-touch-through-to-native-wayland-windows.patch'
         'upstream-0016-drm-sdr-color-management-through-dpu-output-luts.patch'
@@ -58,8 +59,7 @@ source=("gamescope::git+https://github.com/ValveSoftware/gamescope.git#commit=${
         '0010-0021-drm-per-plane-color-management-through-msm-plane-color-pipelines.patch'
         '0013-0027-steamcompmgr-elapsed-time-fps-limiter.patch'
         '0014-0010-DRMBackend-add-rotated-output-max-height.patch')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd gamescope
@@ -71,8 +71,6 @@ prepare() {
     upstream-0006-steamcompmgr-fix-gamepad-cursor-sprite-frozen-via-XTest \
     upstream-0009-steamcompmgr-run-SGSR-when-FSR-is-requested-on-SDR-content \
     upstream-0011-steamcompmgr-skip-identity-colour-LUTs-in-the-composite \
-    upstream-0012-libliftoff-treat-enodev-as-no-fit \
-    upstream-0013-libliftoff-give-planes-the-layer-zpos \
     upstream-0014-steamcompmgr-report-wayland-windows-to-steam \
     upstream-0015-wlserver-pass-touch-through-to-native-wayland-windows \
     upstream-0016-drm-sdr-color-management-through-dpu-output-luts \

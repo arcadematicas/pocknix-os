@@ -151,15 +151,15 @@ index 9824bb2..cc66ab0 100644
  
  GamescopePanelOrientation g_DesiredInternalOrientation = GAMESCOPE_PANEL_ORIENTATION_AUTO;
  static GamescopePanelOrientation force_orientation(const char *str)
-@@ -755,6 +760,8 @@ int main(int argc, char **argv)
- 				if ( g_nNestedRefresh < 0 )
- 				{
- 					fprintf( stderr, "gamescope: invalid value for --nested-refresh, must be >= 0\n" );
+@@ -832,6 +834,8 @@ int main(int argc, char **argv)
+ 					g_bForceCompositionRotation = true;
+ 				} else if (strcmp(opt_name, "force-orientation") == 0) {
+ 					g_DesiredInternalOrientation = force_orientation( optarg );
 +				} else if (strcmp(opt_name, "rotated-output-max-height") == 0) {
 +					g_nRotatedOutputMaxHeight = (uint32_t) parse_integer( optarg, opt_name );
- 					exit(1);
- 				}
- 				break;
+ 				} else if (strcmp(opt_name, "sharpness") == 0 ||
+ 						   strcmp(opt_name, "fsr-sharpness") == 0) {
+ 					g_upscaleFilterSharpness = parse_integer( optarg, opt_name );
 diff --git a/src/main.hpp b/src/main.hpp
 index 0de56dd..356aba6 100644
 --- a/src/main.hpp
