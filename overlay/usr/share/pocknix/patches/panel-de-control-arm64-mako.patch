@@ -169,3 +169,4 @@
          supported = platform.machine().lower() in ('x86_64', 'amd64')
 -        return self._lsfg4_status(supported, version, self._dll())
 +        return self._lsfg4_status(supported and not _arm(), version, self._dll())
+ 
