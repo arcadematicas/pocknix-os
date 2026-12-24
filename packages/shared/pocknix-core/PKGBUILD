@@ -2,7 +2,7 @@
 # layers stay out, or `pacman -Rs <layer>` becomes impossible.
 pkgname=pocknix-core
 pkgver=0.1.0
-pkgrel=6
+pkgrel=7
 pkgdesc="pocknix mandatory layer: GPU stack, input, storage, base/update tooling"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
@@ -21,6 +21,7 @@ depends=('mesa'                     # epoch-2 trimmed/tuned freedreno build ([po
          'pocknix-session'
          'pocknix-kernel-guard'     # red de seguridad kernel/modulos (guard + par en /flash)
          )
+optdepends=('fastrpc: QCOM DSP FastRPC — lo exige pocknix-bsp-sm8750/pocknix-hexagon-dsp; borde de reach para el gate del repo shared')
 
 package() {
   :
