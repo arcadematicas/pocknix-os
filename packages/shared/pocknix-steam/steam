@@ -33,14 +33,8 @@ if [ -z "${DISPLAY:-}" ]; then
   [ -n "${DISPLAY:-}" ] || echo "steam: WARNING no XWayland socket in /tmp/.X11-unix — is the Plasma session up + kwin's XWayland running?" >&2
 fi
 
-# El canal es preferencia del usuario (upstream 7a69f8cb): la semilla es steamdeck_publicbeta,
-# pero se respeta steamdeck_stable (Valve ya publica cliente linuxarm64 para stable). Antes se
-# re-pineaba aqui y cambiar a Stable DESDE EL ESCRITORIO se revertia al arrancar.
-. /usr/lib/pocknix/pocknix-steam-channel 2>/dev/null || POCKNIX_STEAM_CHANNEL=steamdeck_publicbeta
-if command -v pocknix_steam_channel_guard >/dev/null 2>&1; then
-  pocknix_steam_channel_guard "${STEAM}"
-else
-  mkdir -p "${STEAM}/package"; echo "${POCKNIX_STEAM_CHANNEL}" > "${STEAM}/package/beta"
-fi
+. /usr/lib/pocknix/pocknix-steam-channel
+pocknix_steam_channel_guard "${STEAM}"
+CLIENT_BETA="$(pocknix_steam_client_select "${STEAM}")"
 
-exec "${CLIENT}" "$@"
+exec "${CLIENT}" -clientbeta "${CLIENT_BETA}" "$@"

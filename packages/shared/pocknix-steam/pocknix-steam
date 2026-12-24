@@ -51,16 +51,9 @@ cd "${CLIENT_DIR}" 2>/dev/null || { echo "missing ${CLIENT_DIR}" >&2; exit 1; }
 # Marker Decky's CEF remote-debugging connection looks for.
 touch "${STEAM}/.cef-enable-remote-debugging" 2>/dev/null || true
 
-# El canal es una PREFERENCIA DEL USUARIO (portado del upstream shuuri-labs, 17/10/2026): la
-# semilla es steamdeck_publicbeta, pero Valve ya publica steamdeck_stable para linuxarm64 y Steam
-# deja elegir Stable/Beta en sus ajustes. Cualquier otro valor se revierte (Preview/Main no tienen
-# cliente ARM64; sin sufijo le faltan las fuentes del gamepadui). Ver pocknix-steam-channel.
-. /usr/lib/pocknix/pocknix-steam-channel 2>/dev/null || POCKNIX_STEAM_CHANNEL=steamdeck_publicbeta
-if command -v pocknix_steam_channel_guard >/dev/null 2>&1; then
-  pocknix_steam_channel_guard "${STEAM}"
-else
-  mkdir -p "${STEAM}/package"; echo "${POCKNIX_STEAM_CHANNEL}" > "${STEAM}/package/beta"
-fi
+. /usr/lib/pocknix/pocknix-steam-channel
+pocknix_steam_channel_guard "${STEAM}"
+CLIENT_BETA="$(pocknix_steam_client_select "${STEAM}")"
 
 # Colector de informes PROPIO (calvOS-reports). El backend del plugin Panel de Control ya lee
 # PDC_REPORT_URL del entorno, asi que apuntamos su boton de "Bug" a NUESTRO Worker sin tocar su
@@ -250,13 +243,6 @@ env -u WAYLAND_DISPLAY \
   gamescope "${GS_OUTPUT[@]}" -W "${GS_W}" -H "${GS_H}" -r "${REFRESH}" --xwayland-count 2 --mangoapp --backend drm \
     --force-orientation "${ORIENT}" "${GS_ROTATE[@]}" -e -- \
     /usr/lib/pocknix/pocknix-steam-splash "${GS_W}x${GS_H}" -- \
-    env LD_LIBRARY_PATH="${LDLP}" "${CLIENT}" -gamepadui -steamos3 -steampal -steamdeck "${VERIFY[@]}" -noshaders \
-  >"${GS_LOG}" 2>&1 &
-GS_PID=$!
-
-# NOTA (09/10/2026): aquí vivía un watcher `xprop -spy` que re-aseguraba GAMESCOPE_COMPOSITE_FORCE=1
-# (para que `--force-composition` no lo cancelara; nuestro parche gamescope 0011 lo forzaba). Todo
-# eso ya NO se usa: el flag se quitó porque con la base gamescope de OGC dejaba el QAM DETRÁS.
-# Ver docs/QAM-DETRAS-DEL-JUEGO-2026-10-09.md.
-
-wait "${GS_PID}" || true
+    env LD_LIBRARY_PATH="${LDLP}" "${CLIENT}" -gamepadui -steamos3 -steampal -steamdeck "${VERIFY[@]}" \
+      -clientbeta "${CLIENT_BETA}" \
+  >"${GS_LOG}" 2>&1

@@ -4,77 +4,20 @@
 # The plugin frontend (dist/index.js) is prebuilt and committed — no node at package build time.
 pkgname=pocknix-decky
 pkgver=0.1.0
-# 90: quita el plugin oficial Mako (eugeniosegala v3.2.0, solo x86_64): en la Odin el unico
-#     MAKO es el Renderer arm64 5.0.0 de Ken5998 integrado en el Panel de Control.
-# 89: re-vendor Hooandee Panel de Control 0.118.1 (release 22/12); mako.py identico al
-#     0.116, asi que el parche ARM MAKO (overlay -21) aplica limpio. Trae tambien el FIX
-#     del parche obsoleto del overlay -20.
-# 83: re-vendor Hooandee Panel de Control 0.106.0 (release 08/12).
-# 82: re-vendor Hooandee Panel de Control 0.105.0 (release 07/12).
-# 81: habilita pocknix-decky-theme-eclipse.service también por paquete/OTA.
-# 80: seed Eclipse 0.3.7 + recibo theme-extension-receipts (actualizable desde Panel).
-# 79: re-vendor Hooandee's "Panel de Control" a v0.104.0 (release 05/12); parche ARM MAKO
-#     rebasado a este 0.104 (aplica limpio sobre py_modules/upscalers/mako.py).
-# 78: re-vendor Hooandee's "Panel de Control" a v0.102.0 (release 02/12); parche ARM MAKO rebasado.
-# 76: re-vendor Hooandee's "Panel de Control" to v0.101.1 (release 01/12, commit a6075eb) y
-#     rebase del parche ARM de MAKO al nuevo `upscalers/mako.py` (upstream x86 ya va por 5.5.0;
-#     en ARM se usa la build arm64 5.0.0 de Ken5998 y se fija VERSION5_ARM para no disparar el
-#     `_prepare_fg` de 5.5+). El plugin standalone `Mako` sigue sin parchear: el ARM va por el Panel.
-# 48: the QAM update button no longer builds its own bare `pacman -Syu`; it calls
-#     /usr/bin/pocknix-update (pocknix-base, now the single updater engine and owner of the
-#     --overwrite policy), with a degraded in-module pacman fallback. Also appends the unit's
-#     stderr to /run/pocknix-update.log so the log cannot end on an error line ahead of the
-#     POCKNIX_UPDATE_EXIT marker.
-# 49: ship CSS Loader (SDH-CssLoader 2.1.2, GPL) as /usr/share/decky-plugins/SDH-CssLoader plus the
-#     (63) el oneshot de Eclipse pasa a INSTALAR SOLO SI FALTA (0.3.5): la imagen trae el tema,
-#     pero actualizarlo es cosa del Panel de Control (Hooandee), que ya gestiona CSS Loader y el
-#     catalogo themes/v1. Antes iba pinneado y el store no podia tocarlo. Also drops the deckthemes class-mappings snapshot at
-#     /usr/share/pocknix/css_translations.json as an offline fallback for the plugin.
-# 50: ship Hooandee's "Panel de Control" (v0.70.1, GPL-3.0) as /usr/share/decky-plugins/Panel de
-#     Control. Unlike every other OS-shipped plugin it SELF-UPDATES on its own release cadence,
-#     so pocknix-decky-sync seeds it ONLY when missing (never re-copies over the user's update);
-#     see the PANEL DE CONTROL exception in that script.
-# 51: fix the CSS Loader install path: it was packaged as /usr/share/decky-plugins/CSSLoader,
-#     but Decky's store id (and the dir the plugin actually loads from) is "SDH-CssLoader".
-#     pocknix-decky-sync copies by basename, so the old name created a duplicate CSSLoader dir
-#     and never updated the real SDH-CssLoader. Ship it as /usr/share/decky-plugins/SDH-CssLoader.
-# 52: (previous) Panel de Control v0.66.0.
-# 57: re-vendor Hooandee's 'Panel de Control' to v0.76.0 (25/10). Sin delta propio: el
-#     hdr=True del perfil ayn_odin3 entro en upstream (PR #947, mergeado 17/10).
-# 53: (previous) re-vendor Hooandee's "Panel de Control" to v0.70.1 (release panel-de-control-v0.70.1,
-#     2026-10-14): brings the AYN Odin 3 device profile (upstream b0b7d612) plus remote_access
-#     (dropbear) and display input_wake/screen_sleep. LOCAL PATCH (pocknix, TEMPORARY): add
-#     hdr=True to the ayn_odin3 profile (PR #947 a Hooandee, pending merge) — see
-#     panel-de-control/NOTES.pocknix.md.
-# 54: Decky Loader auto-update. Bump the bundled loader to the latest stable upstream
-#     (_loaderver v3.2.9 -> v3.2.10, release 2026-10-04) and ship the self-updater:
-#       - /usr/local/bin/pocknix-decky-update  (checks the latest STABLE release of
-#         SteamDeckHomebrew/decky-loader, validates the `PluginLoader` asset as an x86_64 ELF
-#         and installs it atomically into ~/homebrew/services + .loader.version; NEVER restarts
-#         Decky/Steam — the change takes effect on the next loader/Steam start. Tolerant of no
-#         network, idempotent, journal + optional Telegram notice).
-#       - pocknix-decky-update.service / .timer (daily + shortly after boot).
-#     Why: the new Decky QAM update button is broken on ARM, so on the Odin there was no way to
-#     update Decky by hand. The frontend is NOT patched locally (upstream will fix it). See
-#     docs/DECKY-AUTOUPDATE.md. To revert, `pacman -S pocknix-decky` re-seeds the bundled build.
-# -84 (12/12/2026): OLED care usa el helper oled-refresher-run y expone lastError/lastMode.
-# -86 (16/12/2026): re-vendor Hooandee Panel de Control v0.110.0 (Eclipse, Horizon FSR4, UI).
-# -88 (22/12/2026): re-vendor Hooandee Panel de Control v0.116.0 (LSFG4/shaders desactivados en ARM).
-pkgrel=90
-pkgdesc="Decky Loader (arm64 nativo) + CalvOS Control + default CSS Loader theme"
+pkgrel=56
+pkgdesc="Decky Loader + Pocknix Control QAM plugin"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
-license=('GPL2')
-depends=('fex-emu' 'fex-rootfs')
-_loaderver=v3.3.1
-source=('pocknix-decky-run' 'pocknix-decky-sync' 'pocknix-decky-killall' 'pocknix-decky-sync.service'
-        'pocknix-decky-loader.service' 'pocknix-decky-theme-eclipse' 'pocknix-decky-theme-eclipse.service'
-        'css_translations.json' 'PluginLoader.json'
-        'pocknix-decky-update' 'pocknix-decky-update.service' 'pocknix-decky-update.timer'
-        "PluginLoader-arm64-${_loaderver}::https://github.com/SteamDeckHomebrew/decky-loader/releases/download/${_loaderver}/PluginLoader-arm64")
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            '6320bcf990aacc1c7a8aff67e17c98ece66601d1a7cc3d21d4259c7273adb2bb')
+license=('GPL-2.0-or-later')
+# Loader 4 runs only on the ESModule Steam client, which this pocknix-steam selects.
+depends=('pocknix-steam>=0.1.0-86')
+# strip truncates the PyInstaller archive appended after the ELF sections.
+options=('!strip')
+_loaderver=v4.0.0
+source=('pocknix-decky-sync' 'pocknix-decky-sync.service' 'pocknix-decky-loader.service'
+        "PluginLoader-${_loaderver}::https://github.com/SteamDeckHomebrew/decky-loader/releases/download/${_loaderver}/PluginLoader-arm64")
+sha256sums=('SKIP' 'SKIP' 'SKIP'
+            '2c448e6610275d649f94e0e8c55b1b48b8f3cc49c591a7083e0a929d1ec2e5d6')
 
 package() {
   install -Dm755 "${srcdir}/PluginLoader-arm64-${_loaderver}" "${pkgdir}/usr/share/decky-loader/PluginLoader"
