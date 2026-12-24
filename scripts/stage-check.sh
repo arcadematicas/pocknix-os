@@ -57,6 +57,22 @@ es_temp_drop() {  # $1 = dep name -> 0 if declared
   return 1
 }
 
+# deps the external ALARM repo provides and [pocknix-base] hosts as extras
+# (config/packages/base-extras.list): a dep listed there is satisfiable on a real
+# device from ALARM even before the next base snapshot re-hosts it, so it is a
+# note, not a FAIL. This models external repos and retires the TEMP_DROP patch.
+_ext_cache=""
+es_external() {  # $1 = dep name -> 0 if an external ALARM extra provides it
+  local t
+  if [ -z "${_ext_cache}" ]; then
+    _ext_cache="$(read_pkglist "${POCKNIX_ROOT}/config/packages/base-extras.list" 2>/dev/null)"
+  fi
+  for t in ${_ext_cache}; do
+    [ "${t}" = "$1" ] && return 0
+  done
+  return 1
+}
+
 # --- metadata -> flat facts --------------------------------------------------
 # P repo name ver | D depspec | V provides | R replaces | C conflicts | O optdep;
 # keyed by repo so a name published in several repos keeps each copy.
@@ -232,6 +248,8 @@ check_resolve() {  # $1 soc
       if ! satisfier "${spec}"; then
         if es_temp_drop "${spec%%[<>=]*}"; then
           note "tempdrop" "${n}: depends on '${spec}' — dropped on purpose, back in the next stage"
+        elif es_external "${spec%%[<>=]*}"; then
+          note "external" "${n}: depends on '${spec}', an ALARM extra (base-extras.list) resolved on the device"
         else
           FAIL "${n}: depends on '${spec}' — nothing in ${UNIVERSE// /, } provides it"
         fi
@@ -259,6 +277,8 @@ check_reach() {  # $1 soc: BFS over depends + optdepends from the roots
           if [ "${kind}" = D ] && [ "$k#*@" != base ]; then
             if es_temp_drop "${spec%%[<>=]*}"; then
               note "tempdrop" "$1: ${k%@*} (${k#*@}) depends on '${spec}' — dropped on purpose"
+            elif es_external "${spec%%[<>=]*}"; then
+              note "external" "$1: ${k%@*} (${k#*@}) depends on '${spec}', an ALARM extra (base-extras.list)"
             else
               FAIL "$1: ${k%@*} (${k#*@}) depends on '${spec}' — nothing in ${UNIVERSE// /, } provides it"
             fi
