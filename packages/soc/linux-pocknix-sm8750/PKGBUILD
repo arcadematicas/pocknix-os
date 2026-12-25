@@ -42,7 +42,7 @@ pkgver=7.3.11
 # pkgrel 31 (20/12/2026): 0907 permite escribir input_current_limit de qcom-battmgr-usb (para subir el limite SDP 1.5A con el dock).
 # pkgrel 2 (rama kernel-next, 22/12/2026): SOLO PRUEBA en Portal; Linux 7.3.10 + stack
 # rebasado (197 parches; 24 en 90-disabled). No publicar hasta validar arranque/audio/DP/suspension.
-pkgrel=1
+pkgrel=2
 pkgdesc="SM8750 kernel (stock ${pkgver} + ROCKNIX patch stack, SoC board dtbs) — packaged from 'make kernel' output"
 arch=('aarch64')
 url="https://github.com/shuuri-labs/pocknix-os"
