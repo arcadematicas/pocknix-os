@@ -82,9 +82,14 @@ depends=('pocknix-steam>=0.1.0-86')
 # strip truncates the PyInstaller archive appended after the ELF sections.
 options=('!strip')
 _loaderver=v4.0.0
-source=('pocknix-decky-sync' 'pocknix-decky-sync.service' 'pocknix-decky-loader.service'
-        "PluginLoader-${_loaderver}::https://github.com/SteamDeckHomebrew/decky-loader/releases/download/${_loaderver}/PluginLoader-arm64")
-sha256sums=('SKIP' 'SKIP' 'SKIP'
+source=('pocknix-decky-run' 'pocknix-decky-sync' 'pocknix-decky-killall' 'pocknix-decky-sync.service'
+        'pocknix-decky-loader.service' 'pocknix-decky-theme-eclipse' 'pocknix-decky-theme-eclipse.service'
+        'css_translations.json' 'PluginLoader.json'
+        'pocknix-decky-update' 'pocknix-decky-update.service' 'pocknix-decky-update.timer'
+        "PluginLoader-arm64-${_loaderver}::https://github.com/SteamDeckHomebrew/decky-loader/releases/download/${_loaderver}/PluginLoader-arm64")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            'SKIP' 'SKIP' 'SKIP'
+            'SKIP' 'SKIP' 'SKIP'
             '2c448e6610275d649f94e0e8c55b1b48b8f3cc49c591a7083e0a929d1ec2e5d6')
 
 package() {
