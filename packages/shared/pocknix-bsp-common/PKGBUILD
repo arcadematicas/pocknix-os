@@ -6,7 +6,7 @@ pkgver=0.1.0
 # 22 (16/10): pocknix-desktop (>=0.1.0-22) exige pocknix-bsp-common>=0.1.0-22; sin este bump
 # la dep no resuelve y pocknix-desktop-0.1.0-31 queda sin poder publicarse. Va junto con el
 # resto del cierre de publicacion del 16/10 (ver docs/CIERRE-20261016-PUBLICACION.md §4).
-pkgrel=33
+pkgrel=34
 pkgdesc="CalvOS shared board support: sleep.d dispatcher, suspend hooks, power-key policy, session udev rules, wheel sudo, fan/scheduler daemons, ABL updater, second-screen touch policy, suspend display hook"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
@@ -20,7 +20,7 @@ install=pocknix-bsp-common.install
 source=('pocknix-sleep' 'sdam-debug-pre' 'sdam-debug-post'
         'drain-log-pre' 'drain-log-post'
         'inputplumber-sleep-pre' 'inputplumber-sleep-post'
-        'usb-role-sleep-pre' 'usb-role-sleep-post' 'display-sleep-post'
+        'display-sleep-post'
         '20-pocknix-powerkey.conf' '50-pocknix-coredump.conf'
         '90-pocknix-backlight.rules' '60-pocknix-controllers.rules'
         '60-pocknix-io-scheduler.rules'
@@ -47,10 +47,6 @@ package() {
     "${pkgdir}/usr/lib/pocknix/sleep.d/pre/001-inputplumber"
   install -Dm755 "${srcdir}/inputplumber-sleep-post" \
     "${pkgdir}/usr/lib/pocknix/sleep.d/post/001-inputplumber"
-  install -Dm755 "${srcdir}/usb-role-sleep-pre" \
-    "${pkgdir}/usr/lib/pocknix/sleep.d/pre/002-usb-role"
-  install -Dm755 "${srcdir}/usb-role-sleep-post" \
-    "${pkgdir}/usr/lib/pocknix/sleep.d/post/002-usb-role"
   install -Dm755 "${srcdir}/sdam-debug-pre" \
     "${pkgdir}/usr/lib/pocknix/sleep.d/pre/003-sdam-debug"
   install -Dm755 "${srcdir}/sdam-debug-post" \
