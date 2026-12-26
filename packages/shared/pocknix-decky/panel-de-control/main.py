@@ -192,8 +192,11 @@ from steam_cleaner import SteamCleanerError, SteamCleanerService
 from steam_cleaner.media import measure_screenshot_paths
 from upscalers import UpscalerError, UpscalerService
 from upscalers import diagnostics as upscaler_diagnostics
+from upscalers import eclipse as upscaler_eclipse
 from upscalers import game_session as upscaler_game_session
 from upscalers import games as upscaler_games
+from upscalers.lsfg import supports_model as lsfg_supports_model
+from upscalers import user_mods as upscaler_mods
 from upscalers.service import REPORT_BUDGET_S as UPSCALER_REPORT_BUDGET_S
 from kiosk.controller import KioskController
 from remote_access import RemoteAccess
@@ -1507,15 +1510,26 @@ class Plugin(AmbientRpc, HudV2Rpc):
         loop = asyncio.get_running_loop()
         service = await loop.run_in_executor(None, self._upscalers)
         actions = {"configure", "set_identity", "set_exe", "record_added_args", "refresh_wiki", "set_ini",
-                   "verify", "capture_frame", "add_mod", "remove_mod", "set_eclipse", "lsfg_install", "lsfg_adopt_foreign", "lsfg_restore_foreign",
+                   "verify", "capture_frame", "add_mod", "remove_mod", "set_eclipse", "set_mhgu_recomp", "remove_mhgu_hd", "lsfg_install", "lsfg_adopt_foreign", "lsfg_restore_foreign",
                    "adopt_foreign", "restore_foreign", "lsfg_uninstall", "lsfg_game", "mako_install", "mako5_install", "mako_game", "press_key", "set_image_settings", "restore_image_settings", "begin_scaler_transition", "finish_scaler_transition"}
         tracked = method in actions
         appid = str(args[0]) if args and args[0] is not None else "global"
         requested = upscaler_diagnostics.fields(args[1] if len(args) > 1 else None, upscaler_diagnostics.REQUEST_KEYS)
-        if method == "set_ini" and len(args) > 2:
+        if method in ("set_eclipse", "add_mod") and len(args) > 1 and str(args[1]).lower().endswith(".rar"):
+            if method == "set_eclipse" and "package_root" in upscaler_eclipse.CATALOG.get(appid, {}):
+                requested["source"] = "rar_pinned"
+            else:
+                try:
+                    reader = await loop.run_in_executor(None, upscaler_mods.archive_reader, Path(args[1]))
+                except upscaler_mods.ModError:
+                    reader = "unsupported"
+                requested["source"] = f"rar_{reader}"
+        elif method == "set_ini" and len(args) > 2:
             requested = await loop.run_in_executor(None, lambda: service.diagnostic_ini_request(appid, args[1], args[2]))
         elif method == "lsfg_game":
             requested["enabled"] = len(args) > 1 and args[1] is not None
+        elif method == "set_mhgu_recomp":
+            requested["quality"] = str(args[1])[:16] if len(args) > 1 and args[1] is not None else None
         elif method == "mako_game" and (len(args) <= 1 or args[1] is None):
             requested.update(enabled=False, scaling_enabled=False)
         elif method == "set_image_settings" and len(args) > 1 and isinstance(args[1], dict):
@@ -1591,7 +1605,8 @@ class Plugin(AmbientRpc, HudV2Rpc):
             transient = kind == "install" and job.get("error") in (
                 "running", "busy", "transition_recovered", "transition_pending", "download_failed", "updating",
             )
-            if not transient and job.get("state") == "error" and job.get("error") not in ("cancelled", "canceled"):
+            # Health signals speak of the upscaler itself; other jobs report their failure on their own card.
+            if kind in ("install", "uninstall") and not transient and job.get("state") == "error" and job.get("error") not in ("cancelled", "canceled"):
                 signal = {"running": "scaler_game_running", "transition_conflict": "scaler_transition_conflict"}.get(
                     job.get("error"), "scaler_install_failed" if kind == "install" else "scaler_uninstall_failed")
                 if inbox is not None:
@@ -1654,8 +1669,22 @@ class Plugin(AmbientRpc, HudV2Rpc):
     async def get_upscaler_mod_candidates(self, appid: str) -> dict:
         return await self._upscalers_call("mod_candidates", str(appid))
 
-    async def set_upscaler_eclipse_mod(self, appid: str, path: str | None) -> dict:
+    async def set_upscaler_eclipse_mod(self, appid: str, path: str | None, expected: str | None = None) -> dict:
+        if expected is not None:
+            return await self._upscalers_call("set_eclipse", str(appid), path, expected)
         return await self._upscalers_call("set_eclipse", str(appid), path)
+
+    async def set_upscaler_mhgu_recomp(self, appid: str, quality: str | None) -> dict:
+        return await self._upscalers_call("set_mhgu_recomp", str(appid), quality)
+
+    async def get_upscaler_mhgu_hd_candidates(self, appid: str) -> dict:
+        return await self._upscalers_call("mhgu_hd_candidates", str(appid))
+
+    async def install_upscaler_mhgu_hd(self, appid: str, path: str) -> dict:
+        return await self._upscalers_job("mhgu_hd", str(appid), "mhgu_hd_install", str(path))
+
+    async def remove_upscaler_mhgu_hd(self, appid: str) -> dict:
+        return await self._upscalers_call("remove_mhgu_hd", str(appid))
 
     async def add_upscaler_mod(self, appid: str, path: str, password: str | None = None) -> dict:
         result = await self._upscalers_call("add_mod", str(appid), str(path), str(password) if password else None)
@@ -2113,6 +2142,7 @@ class Plugin(AmbientRpc, HudV2Rpc):
                 schedule=asyncio.get_running_loop().call_later,
                 cancel=lambda handle: handle.cancel(),
                 on_change=self._game_freeze_changed,
+                ledger=game_freeze.LEDGER,
             )
             self._freezer = freezer
         return freezer
@@ -2123,14 +2153,17 @@ class Plugin(AmbientRpc, HudV2Rpc):
         if diary is not None:
             diary.write("INFO", "games", event, **fields)
 
+    def _freeze_unsupported(self) -> bool:
+        # Validated on x86 handhelds only: on ARM the game runs under FEX and its process tree is unverified.
+        if getattr(self, "_freeze_on_arm", None) is None:
+            self._freeze_on_arm = device_tree.is_arm()
+        return self._freeze_on_arm
+
     async def pause_theme_game(self, appid, ms) -> bool:
         """A theme's menus are over the running game: it freezes until `ms` from now (game_freeze), renewed by
         calling again. Shortcut ids come as decimal strings."""
         self._init()
-        # Validated on x86 handhelds only: on ARM the game runs under FEX and its process tree is unverified.
-        if getattr(self, "_freeze_on_arm", None) is None:
-            self._freeze_on_arm = device_tree.is_arm()
-        if self._freeze_on_arm:
+        if self._freeze_unsupported():
             return False
         try:
             return self._game_freezer().pause(appid, ms)
@@ -2142,6 +2175,19 @@ class Plugin(AmbientRpc, HudV2Rpc):
         freezer = getattr(self, "_freezer", None)
         if freezer is not None:
             freezer.resume()
+
+    async def hold_theme_games(self, appids, ms) -> dict:
+        """The background games a theme keeps frozen to switch between them, renewed by calling again; an empty
+        list thaws them. `memory` tells the theme whether another game fits."""
+        self._init()
+        if self._freeze_unsupported():
+            return {"supported": False, "frozen": [], "memory": None}
+        try:
+            frozen = self._game_freezer().hold(appids, ms)
+        except Exception as error:  # noqa: BLE001
+            decky.logger.warning("Game hold failed (%s)", type(error).__name__)
+            frozen = []
+        return {"supported": True, "frozen": [str(appid) for appid in frozen], "memory": game_freeze.available_memory()}
 
     async def get_theme_protondb(self, appid) -> dict:
         """ProtonDB's rating for a theme's details: its API answers only its own site (CORS)."""
@@ -3196,7 +3242,8 @@ class Plugin(AmbientRpc, HudV2Rpc):
         """Last resort after Steam's TerminateApp left a game running: TERM, then KILL, its reaper tree only."""
         self._init()
         try:
-            result = await asyncio.to_thread(game_force_close.force_close, appid)
+            with self._game_freezer().closing(appid):
+                result = await asyncio.to_thread(game_force_close.force_close, appid)
         except Exception as error:  # noqa: BLE001
             decky.logger.warning("Force close failed (%s)", type(error).__name__)
             result = {"result": "failed", "code": type(error).__name__}
@@ -3814,6 +3861,8 @@ class Plugin(AmbientRpc, HudV2Rpc):
         ]
         values = state.get("values")
         values = values if isinstance(values, dict) else {}
+        colors = model.get("colors")
+        colors = colors if isinstance(colors, dict) else {}
         conflict = getattr(self, "_hud_conflict", None)
         conflict = conflict if isinstance(conflict, dict) else {}
         diagnostics = {
@@ -3824,6 +3873,11 @@ class Plugin(AmbientRpc, HudV2Rpc):
             "position": model.get("position"),
             "item_count": len(items),
             "metric_ids": metric_ids,
+            "fps_colors_split": (
+                colors["fpsLabel"] != colors["fps"]
+                if "fps" in metric_ids and "fpsLabel" in colors and "fps" in colors
+                else None
+            ),
             "pdc_metric_ids": [
                 metric_id for metric_id in metric_ids
                 if metric_id in mangohud_config.PDC_IDS
@@ -12038,7 +12092,9 @@ class Plugin(AmbientRpc, HudV2Rpc):
                     profile = (lsfg.get("profiles") or {}).get(str(app))
                     # Only Panel's own lsfg-vk with its DLL there (Steam on the lsfg-vk branch) generates for the profile.
                     if lsfg.get("installed") and not lsfg.get("foreign") and lsfg.get("dll") and isinstance(profile, dict) and type(profile.get("multiplier")) is int:
-                        result = {"model": "LSFG 3.1", "multiplier": profile["multiplier"]}
+                        # LSFG 4.0 needs lsfg-vk 2.1 and a DLL that carries it; otherwise lsfg-vk falls back to 3.1.
+                        lsfg4 = profile.get("model") == "lsfg-4.0" and lsfg.get("lsfg4") and lsfg_supports_model(lsfg.get("version"))
+                        result = {"model": "LSFG 4.0" if lsfg4 else "LSFG 3.1", "multiplier": profile["multiplier"]}
             except Exception:  # noqa: BLE001 — the HUD draws a dash rather than failing its whole snapshot
                 result = None
         self._hud_v2_framegen_cache = (app, now, result)
@@ -16483,6 +16539,8 @@ class Plugin(AmbientRpc, HudV2Rpc):
         if not self._audio_apply_failures or reason != (self._audio_last_apply or {}).get("reason"):
             if reason == "target_link_not_confirmed":
                 self._health_signal("audio_eq_link_unconfirmed")
+                if detail.get("mono_bluetooth_link"):
+                    self._health_signal("audio_eq_link_bluetooth_mono")
             elif reason == "target_link_retry_exhausted":
                 self._health_signal("audio_eq_link_exhausted")
             elif reason != "service_restart_backoff":
@@ -16991,6 +17049,12 @@ class Plugin(AmbientRpc, HudV2Rpc):
         # systemctl / ryzenadj) → keeps them off the event loop AND serialised.
         # Created here (not _init) so unit tests that never call _main run inline.
         self._ensure_apply_executor()
+        try:
+            woken = self._game_freezer().recover()
+            if woken:
+                decky.logger.warning("Woke %s game processes an earlier run left frozen", woken)
+        except Exception as error:  # noqa: BLE001
+            decky.logger.warning("Frozen game recovery failed (%s)", type(error).__name__)
         if self._monitor_only_power_fans():
             self._passive_sleep_cleanup_pending = True
             await self._offload_call(self._retire_sleep_core_guard)
@@ -17586,6 +17650,9 @@ class Plugin(AmbientRpc, HudV2Rpc):
         self._stop_night_loop()
         self._stop_ps5_console_loop()
         self._audio_shutdown = True
+        close_audio = getattr(getattr(self, "_audio", None), "close", None)
+        if callable(close_audio):
+            close_audio()
         audio_task = getattr(self, "_audio_task", None)
         self._audio_task = None
         if audio_task is not None:
@@ -17614,7 +17681,6 @@ class Plugin(AmbientRpc, HudV2Rpc):
         )
         desktop_power_released = self._restore_desktop_power_safe()
         self._restore_color_safe()
-        self._restore_audio_safe()
         decky.logger.info("Shutdown stage %s:peripheral-handoff-attempted", stage)
         decky.logger.info(
             "Shutdown stage %s:fan-handoff ok=%s",
@@ -17658,6 +17724,9 @@ class Plugin(AmbientRpc, HudV2Rpc):
             f"Shutdown stage {stage}:power-handoff status=%s",
             power_status,
         )
+
+        # Audio may wait for an activation in progress. Restore cooling and power first.
+        self._restore_audio_safe()
 
         # HDR readback may stall when Gamescope is exiting. Restore cooling and power first.
         if not preserve_recovery:
@@ -17745,12 +17814,16 @@ class Plugin(AmbientRpc, HudV2Rpc):
 
     def _shutdown_hardware(self, stage: str) -> None:
         """Decky can stop the event loop at the first suspension."""
+        # Ahead of anything that can block or fail: after an uninstall nobody else would wake a frozen game.
+        try:
+            if getattr(self, "_freezer", None) is not None:
+                self._freezer.shut()
+        except Exception as error:  # noqa: BLE001
+            decky.logger.warning("Game thaw failed (%s)", type(error).__name__)
         self._stop_pulse()
         self._prepare_shutdown()
         uninstall = stage == "uninstall"
         try:
-            if getattr(self, "_freezer", None) is not None:
-                self._freezer.resume()
             drained = self._drain_offloaded_sync(_SHUTDOWN_DRAIN_TIMEOUT_S)
             if drained:
                 decky.logger.info("Shutdown stage %s:drained", stage)
@@ -17780,10 +17853,11 @@ journal.trace_calls(
         "set_ui_active", "set_current_game", "set_ui_prefs", "kiosk_steam_result", "set_eco_screen",
         "get_accessories_state", "preview_accessory_scene", "list_accessory_drawings", "load_accessory_drawing",
         "get_theme_storage", "set_theme_storage", "force_close_game", "pause_theme_game", "resume_theme_game",
+        "hold_theme_games",
     }),
     automatic=frozenset({"load_theme_extension"}),
     hidden_arguments=frozenset({
-        "submit_report", "set_aside_theme_leftovers", "add_upscaler_mod", "prepare_early_theme_install",
+        "submit_report", "set_aside_theme_leftovers", "add_upscaler_mod", "set_upscaler_eclipse_mod", "prepare_early_theme_install",
         "commit_theme_install", "rollback_theme_install", "acknowledge_theme_install_rollback",
         "begin_theme_activation", "settle_theme_activation", "acknowledge_theme_activation",
         "save_accessory_drawing", "accessory_event",
