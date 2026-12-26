@@ -1,0 +1,35 @@
+Peanuts Native (Switch nativo aarch64) en CalvOS
+=================================================
+
+Este paquete instala TODO lo necesario:
+
+  - AppImage:   /opt/peanuts/PeanutsNative.AppImage  (build del PR #130, licencia MIT)
+  - Lanzador:   /usr/local/bin/peanutsnative          (menú > PeanutsNative)
+  - Entorno SDL: /etc/environment.d/10-calvos-gamepad.conf
+  - Licencia:   /usr/share/licenses/calvos-peanuts/LICENSE
+  - Dependencias: zenity, spirv-tools, xcb-util-cursor, qt6-wayland
+
+Los juegos se preparan desde la propia ventana de Peanuts (hacen falta las prod.keys del
+usuario) y viven en ~/Games/PeanutsNative (pack + .nup). No se incluyen juegos.
+
+Actualizar Peanuts: reconstruir el AppImage con tools/peanuts-build.sh, subirlo a R2,
+actualizar URL/sha256 y subir pkgrel en packages/calvos-peanuts y publicar. Runbook completo
+en docs/PEANUTS.md.
+
+Idioma del juego: DM_LANG=es en ~/.config/peanutsnative/settings.env (todos) o en
+<titleID>.env (uno solo).
+
+Fuentes de consola (firmware)
+-----------------------------
+
+Algunos juegos, como Echoes of Wisdom, necesitan las fuentes compartidas de la consola;
+sin ellas crashean al arrancar. Se importan del firmware del usuario con:
+
+  calvos-peanuts-firmware <firmware.zip>
+  calvos-peanuts-firmware --keys <prod.keys> <firmware.zip>
+
+Las fuentes se guardan en ~/.local/share/peanutsnative/firmware/fonts y el script
+escribe DM_FONT_DIR en ~/.config/peanutsnative/settings.env. Usa
+'calvos-peanuts-firmware --check' para ver el estado sin modificar nada. Si no se
+indican --keys, se lee la ruta desde ~/.config/peanutsnative/keys.path o se usa
+~/.switch/prod.keys.
