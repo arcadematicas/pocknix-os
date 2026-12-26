@@ -67,13 +67,17 @@ apply_patches() {
   for d in "${KERNEL_DIR}"/patches/*/; do
     [ -d "${d}" ] || continue
     n=0
-    for p in "${d}"*.patch; do
+    # Orden determinista por bytes (LC_ALL=C): el collation es_ES ordena
+    # '0008a-...' antes que '0008-...' y '0060b-...' antes que '0060_', lo que
+    # rompe parches que dependen de ficheros creados por otro con el mismo
+    # prefijo numerico (retroid.c lo crea 0008-, mangmi lo crea 0060_).
+    while IFS= read -r p; do
       [ -f "${p}" ] || continue
       if ! patch -p1 --fuzz=5 -d "${KSRC}" < "${p}" >/dev/null 2>&1; then
         die "patch conflict: $(basename "${p}")"
       fi
       n=$((n+1))
-    done
+    done < <(printf '%s\n' "${d}"*.patch | LC_ALL=C sort)
     log "applied $(basename "${d}"): ${n} patches"
   done
 }
