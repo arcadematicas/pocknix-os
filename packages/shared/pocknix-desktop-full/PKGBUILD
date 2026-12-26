@@ -4,13 +4,14 @@
 pkgname=pocknix-desktop-full
 pkgver=0.1.0
 # pkgrel 7: depende de calvos-control (Welcome + Tools unificados).
-pkgrel=7
+pkgrel=8
 pkgdesc="pocknix optional layer: Plasma Mobile desktop session, KDE apps, Waydroid, Flatpak"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
 license=('GPL-2.0-or-later')
 optdepends=('calvos-rustdesk: escritorio remoto RustDesk')
 depends=('pocknix-desktop'
+         'kvitals'                         # applet de consumos (KVitals): panel en todos los escritorios
          'pocknix-desktop-plasma-mobile'   # the default flavour, named so no provider prompt
          'xdg-user-dirs'
          'konsole'
