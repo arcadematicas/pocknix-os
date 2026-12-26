@@ -1,0 +1,54 @@
+From: Armada <noreply@armada.local>
+Subject: [PATCH] input: mangmi-pocket-max: keep trigger conversion independent of calibration
+
+The MCU reports descending trigger readings. trigger_*_max is the
+calibrated evdev range, not the MCU release reference. Using it for both
+shifts every sample by the calibration correction as well as the
+advertised range, so full travel cannot reach 100 percent unless the
+fully pressed reading is zero, and repeated calibration makes the error
+worse.
+
+Convert against the fixed MCU_BRAKE_MAX and MCU_GAS_MAX references and
+let the calibrated maximum describe the observed travel only, matching
+rsinput. Leave samples unclipped above the calibrated maximum so a
+subsequent calibration can measure a larger travel.
+
+[pocknix] Adaptado a nuestro 0060_Mangmi-Pocket-Max-SPI-joypad (driver mas
+antiguo, sin var->ch_tl/ch_tr): el hunk 2 apunta a las llamadas reales del
+driver (adc[0]/adc[3]) y usa las referencias fijas del MCU
+MCU_BRAKE_MAX/MCU_GAS_MAX como release; el hunk 1 va identico. Mismo efecto
+que upstream: la conversion usa la referencia del MCU, no el maximo
+calibrado, y sin clip superior.
+
+--- a/drivers/input/joystick/mangmi-pocket-max.c
++++ b/drivers/input/joystick/mangmi-pocket-max.c
+@@ -140,13 +140,14 @@
+ 	return DIV_ROUND_CLOSEST(v * MCU_AXIS_OUT, MCU_MAP_ZONE);
+ }
+ 
+-static int mcu_trigger(u16 raw, int trigger_max, int deadzone, int antideadzone)
++/* release is the MCU reference, independent of the calibrated evdev maximum. */
++static int mcu_trigger(u16 raw, int release, int deadzone, int antideadzone)
+ {
+-	int v = trigger_max - (int)raw;
++	int v = release - (int)raw;
+ 
+ 	if (v < deadzone)
+ 		return 0;
+-	return clamp(v - antideadzone, 0, trigger_max - antideadzone);
++	return max(v - antideadzone, 0);
+ }
+ 
+ struct mcu_gpio_btn {
+@@ -371,9 +372,9 @@
+ 	input_report_abs(dev, ABS_RY, v);
+ 
+ 	input_report_abs(dev, ABS_HAT2X,
+-			 mcu_trigger(adc[0], trigger_left_max, trigger_left_deadzone, trigger_left_antideadzone));
++			 mcu_trigger(adc[0], MCU_BRAKE_MAX, trigger_left_deadzone, trigger_left_antideadzone));
+ 	input_report_abs(dev, ABS_HAT2Y,
+-			 mcu_trigger(adc[3], trigger_right_max, trigger_right_deadzone, trigger_right_antideadzone));
++			 mcu_trigger(adc[3], MCU_GAS_MAX, trigger_right_deadzone, trigger_right_antideadzone));
+ 
+ 	input_sync(dev);
+ 	return IRQ_HANDLED;
