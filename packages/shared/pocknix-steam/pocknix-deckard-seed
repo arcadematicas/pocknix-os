@@ -1,0 +1,139 @@
+#!/bin/bash
+# pocknix-deckard-seed — siembra el cliente Steam Deckard sobre un árbol Steam existente.
+# El paquete deckard-steam-rel de holo-packages.steamos.cloud trae en usr/lib/steam/steam.tar.zst
+# un árbol Steam completo (cliente Vite + package/beta = linux_arm64_beta_*). Sobrescribe los
+# ficheros del cliente Valve; los ajustes de Steam y los juegos se conservan.
+set -euo pipefail
+
+STEAM="${STEAM:-${HOME}/.local/share/Steam}"
+DECKARD_URL="https://holo-packages.steamos.cloud/archlinux-deckard-hotfixes/"
+BACKUP=false
+DRY_RUN=false
+VERSION_PATTERN=""
+
+log()  { echo -e "[\033[1;34mpocknix-deckard-seed\033[0m] $1"; }
+warn() { echo -e "[\033[1;33mWARN\033[0m] $1" >&2; }
+die()  { echo -e "[\033[1;31mERROR\033[0m] $1" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Uso: pocknix-deckard-seed [--steam DIR] [--backup] [--dry-run] [--version PATRON]
+
+Siembra el cliente Steam Deckard (paquete deckard-steam-rel de
+holo-packages.steamos.cloud/archlinux-deckard-hotfixes/) sobre un árbol Steam
+existente. Extrae usr/lib/steam/steam.tar.zst del paquete y lo aplica sobre DIR
+(por defecto ~/.local/share/Steam, o $STEAM), sobrescribiendo el cliente Valve.
+
+  --steam DIR       árbol Steam de destino (override de $STEAM)
+  --backup          copia completa DIR -> DIR.bak-YYYYMMDD-HHMMSS (~2,3 GB) antes de sembrar
+  --dry-run         descarga y comprueba el paquete más nuevo, sin tocar DIR
+  --version PATRON  fuerza un paquete concreto (coincidencia de substring)
+  -h, --help        muestra esta ayuda
+
+pocknix-steam detecta el canal linux_arm64_beta_* en package/beta y pasa -deckard
+automáticamente al cliente.
+
+NOTA: este script NO instala las partes de sistema del paquete Deckard
+(reglas udev, unidades systemd, /usr/bin/steam-http-loader): solo siembra el
+cliente Steam sobre el árbol de usuario.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --steam)     [ $# -ge 2 ] || die "--steam requiere DIR"; STEAM="$2"; shift 2 ;;
+    --backup)    BACKUP=true; shift ;;
+    --dry-run)   DRY_RUN=true; shift ;;
+    --version)   [ $# -ge 2 ] || die "--version requiere PATRON"; VERSION_PATTERN="$2"; shift 2 ;;
+    -h|--help)   usage; exit 0 ;;
+    *)           die "opción desconocida: $1 (usa --help)" ;;
+  esac
+done
+
+# La lista HTML viene URL-encoded (%2B = '+'); se decodifica para elegir y se conserva
+# el href original para descargar. El número de build r<dígitos> se compara numéricamente.
+pick_deckard_pkg() {
+  local pattern="${1:-}"
+  curl -fsS "${DECKARD_URL}" \
+    | grep -oE 'href="[^"]*deckard-steam-rel-[^"]*\.pkg\.tar\.zst"' \
+    | sed -E 's/^href="([^"]*)"$/\1/' \
+    | awk -v pat="${pattern}" '
+        {
+          raw = $0
+          name = raw
+          gsub(/%2B/, "+", name); gsub(/%2b/, "+", name)
+          if (name !~ /^deckard-steam-rel-.*aarch64\.pkg\.tar\.zst$/) next
+          if (name ~ /-(debug|assert)/) next
+          if (pat != "" && !index(name, pat)) next
+          if (match(name, /-r[0-9]+/)) {
+            build = substr(name, RSTART + 2, RLENGTH - 2) + 0
+            printf "%d\t%s\t%s\n", build, name, raw
+          }
+        }
+      ' \
+    | sort -k1,1n -k2,2 \
+    | tail -n1
+}
+
+log "Buscando el paquete Deckard más nuevo en ${DECKARD_URL}..."
+entry="$(pick_deckard_pkg "${VERSION_PATTERN}")" \
+  || die "no se pudo consultar la lista de paquetes Deckard (o --version '${VERSION_PATTERN}' no coincide)"
+[ -n "${entry}" ] || die "no se encontró ningún paquete deckard-steam-rel para aarch64"
+PKG_BUILD="$(cut -f1 <<<"${entry}")"
+PKG_NAME="$(cut -f2 <<<"${entry}")"
+PKG_RAW="$(cut -f3 <<<"${entry}")"
+log "Paquete elegido: ${PKG_NAME} (build r${PKG_BUILD})"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+log "Descargando ${PKG_NAME} (~370 MB, puede tardar ~40 s)..."
+curl -fL --retry 3 --retry-delay 3 --max-time 600 -o "${TMP}/${PKG_NAME}" "${DECKARD_URL}${PKG_RAW}" \
+  || die "descarga fallida: ${DECKARD_URL}${PKG_RAW}"
+PKG_SIZE="$(du -h "${TMP}/${PKG_NAME}" | cut -f1)"
+
+if ! tar --zstd -tf "${TMP}/${PKG_NAME}" usr/lib/steam/steam.tar.zst >/dev/null 2>&1; then
+  die "el paquete ${PKG_NAME} no contiene usr/lib/steam/steam.tar.zst"
+fi
+
+if "${DRY_RUN}"; then
+  log "dry-run: ${PKG_NAME} (${PKG_SIZE}) contiene usr/lib/steam/steam.tar.zst"
+  log "dry-run: no se tocó ${STEAM} ni se extrajo el payload."
+  exit 0
+fi
+
+if [ ! -e "${STEAM}/steamrtarm64/steam" ] && [ ! -e "${STEAM}/linuxarm64/steam" ]; then
+  warn "${STEAM} no parece un árbol Steam; ¿ejecutaste pocknix-steam-install?"
+  die "abortando: no hay cliente Steam en ${STEAM}"
+fi
+
+if "${BACKUP}"; then
+  BAK="${STEAM}.bak-$(date +%Y%m%d-%H%M%S)"
+  warn "--backup: copiando ${STEAM} a ${BAK} (ocupa ~2,3 GB)..."
+  cp -a "${STEAM}" "${BAK}" || die "no se pudo crear el backup ${BAK}"
+  log "Backup listo: ${BAK}"
+elif [ -f "${STEAM}/package/beta" ]; then
+  OLD_BETA="$(cat "${STEAM}/package/beta")"
+  cp -a "${STEAM}/package/beta" "${STEAM}/package/beta.bak-pocknix-deckard" \
+    || die "no se pudo respaldar package/beta"
+  log "Canal beta anterior: ${OLD_BETA} (guardado en ${STEAM}/package/beta.bak-pocknix-deckard)"
+fi
+
+log "Extrayendo usr/lib/steam/steam.tar.zst del paquete externo..."
+tar --zstd -xf "${TMP}/${PKG_NAME}" -C "${TMP}" usr/lib/steam/steam.tar.zst \
+  || die "no se pudo extraer el payload del paquete"
+PAYLOAD="${TMP}/usr/lib/steam/steam.tar.zst"
+
+log "Sembrando el cliente Deckard sobre ${STEAM} (~13.802 entradas / ~2,3 GB)..."
+tar --zstd -xf "${PAYLOAD}" -C "${STEAM}" || die "falló la extracción del payload en ${STEAM}"
+
+[ -x "${STEAM}/steamrtarm64/steam" ] || die "${STEAM}/steamrtarm64/steam no es ejecutable tras sembrar"
+NEW_BETA="$(cat "${STEAM}/package/beta" 2>/dev/null || true)"
+case "${NEW_BETA}" in
+  linux_arm64_beta_*) ;;
+  *) die "package/beta no coincide con linux_arm64_beta_* tras sembrar (valor: '${NEW_BETA}')" ;;
+esac
+log "Canal beta nuevo: ${NEW_BETA}"
+
+log "Resumen: sembrado ${PKG_NAME} (${PKG_SIZE}) en ${STEAM}; canal beta ${NEW_BETA}."
+log "pocknix-steam pasará ahora -deckard automáticamente (canal linux_arm64_beta_*); los ajustes de Steam y los juegos se conservan (solo se sobrescriben los ficheros del cliente)."
