@@ -72,7 +72,12 @@ pkgver=0.1.0
 # -84 (12/12/2026): OLED care usa el helper oled-refresher-run y expone lastError/lastMode.
 # -86 (16/12/2026): re-vendor Hooandee Panel de Control v0.110.0 (Eclipse, Horizon FSR4, UI).
 # -88 (22/12/2026): re-vendor Hooandee Panel de Control v0.116.0 (LSFG4/shaders desactivados en ARM).
-pkgrel=92
+# -93 (27/12/2026): comentario de pocknix-decky-update.service al día: el bundle v4.0.0 funciona
+#     con el cliente Deckard (SteamUI Vite); el gating (timer opt-in via /etc/pocknix-decky-update.allow)
+#     no cambia de comportamiento. OJO: el "93" viejo local (re-vendor Panel 0.119.1 con loader
+#     v3.3.1, sin publicar) quedó en ~/backups/pocknix-os-rollback-20261227/; su reprise, si se
+#     hace, será el 94.
+pkgrel=93
 pkgdesc="Decky Loader (arm64 nativo) + CalvOS Control + default CSS Loader theme"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
