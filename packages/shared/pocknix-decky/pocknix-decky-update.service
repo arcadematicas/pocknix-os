@@ -6,11 +6,8 @@ Description=Auto-update Decky Loader (PluginLoader) to the latest stable upstrea
 After=network-online.target pocknix-decky-sync.service
 Wants=network-online.target pocknix-decky-sync.service
 ConditionPathExists=/home/deck/homebrew/services/PluginLoader
-# Opt-in (pkgrel 91): el auto-update solo corre si el usuario crea
-# /etc/pocknix-decky-update.allow y habilita el timer. Gating vigiado: el bundle va
-# por v4.0.0 y la última release ESTABLE de upstream es v4.0.0 (2026-12-16), así que
-# el updater no hace nada salvo release nueva; v4.x funciona con el cliente Deckard
-# (SteamUI Vite) — quien rompe contra Vite es v3.x (webpack), no al revés.
+# Opt-in (pkgrel 91): v4.x rompe el frontend Steam arm64; el auto-update solo corre
+# si el usuario crea /etc/pocknix-decky-update.allow y habilita el timer.
 ConditionPathExists=/etc/pocknix-decky-update.allow
 
 [Service]

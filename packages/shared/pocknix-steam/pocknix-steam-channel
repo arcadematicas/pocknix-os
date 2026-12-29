@@ -1,8 +1,7 @@
 # pocknix-steam-channel: el canal de actualizacion del cliente Steam, para los dos lanzadores y el
 # instalador. steamdeck_publicbeta es solo la SEMILLA; el usuario elige el canal en los ajustes de
 # Steam (Valve ya publica steamdeck_stable para linuxarm64, 17/10/2026 — commit del upstream
-# shuuri-labs/pocknix-os 7a69f8cb). El cliente Deckard escribe un canal linux_arm64_beta_*
-# en package/beta; el guard lo conserva para que el lanzador pase -deckard.
+# shuuri-labs/pocknix-os 7a69f8cb).
 POCKNIX_STEAM_CHANNEL=steamdeck_publicbeta
 
 # Cualquier otro valor se revierte: Preview (steamdeck_beta) y Main (steamdeck_main) no publican
@@ -10,39 +9,8 @@ POCKNIX_STEAM_CHANNEL=steamdeck_publicbeta
 # el publicbeta sin sufijo no trae el payload de fuentes del gamepadui. Vacio = sin beta = stable.
 pocknix_steam_channel_guard() {
   local f="$1/package/beta"
-  # El cliente Deckard (paquete `deckard-steam-rel` de holo-packages.steamos.cloud) escribe en
-  # package/beta un canal `linux_arm64_beta_*` (p.ej. linux_arm64_beta_861407927dc8efb407da7cf);
-  # el guard lo permite para que el lanzador pase -deckard y el bootstrap no normalice la beta a
-  # steamdeck_stable y baje el cliente.
   case "$(cat "${f}" 2>/dev/null)" in
-    ''|steamdeck_stable|"${POCKNIX_STEAM_CHANNEL}"|linux_arm64_beta_*) ;;
+    ''|steamdeck_stable|"${POCKNIX_STEAM_CHANNEL}") ;;
     *) mkdir -p "$1/package"; echo "${POCKNIX_STEAM_CHANNEL}" > "${f}" ;;
   esac
-}
-
-# The arm64 steamdeck_* channels stopped getting new clients; the linux_arm64_* ones carry them.
-pocknix_steam_client_channel() {
-  case "$1" in
-    steamdeck_publicbeta) echo linux_arm64_publicbeta ;;
-    *) echo linux_arm64_stable ;;
-  esac
-}
-POCKNIX_STEAM_CLIENT_CHANNEL="$(pocknix_steam_client_channel "${POCKNIX_STEAM_CHANNEL}")"
-
-# Prints the -clientbeta value (Deck mode rewrites package/beta to steamdeck_*). The updater reads
-# the installed version from the beta-named manifest: a stale one reinstalls on every start.
-pocknix_steam_client_select() {
-  local pkg="$1/package" beta client newest mirror
-  beta="$(cat "${pkg}/beta" 2>/dev/null || true)"
-  beta="${beta:-${POCKNIX_STEAM_CHANNEL}}"
-  client="$(pocknix_steam_client_channel "${beta}")"
-  mirror="${pkg}/steam_client_${beta}_linuxarm64.manifest"
-  newest="$(ls -t "${pkg}"/steam_client_*_linuxarm64.installed 2>/dev/null | head -n1 || true)"
-  case "${newest##*/}" in
-    "steam_client_${client}_linuxarm64.installed")
-      cp -p "${newest%.installed}.manifest" "${mirror}" 2>/dev/null || true ;;
-    "steam_client_${beta}_linuxarm64.installed") ;;
-    *) rm -f "${mirror}" ;;
-  esac
-  echo "${client}"
 }

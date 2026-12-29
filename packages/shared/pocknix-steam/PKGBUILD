@@ -2,11 +2,8 @@
 # gamescope launcher, and the ARM-Proton compat-tool plumbing.
 pkgname=pocknix-steam
 pkgver=0.1.0
-# -87 (27/12/2026): canal Deckard: pocknix-steam pasa -deckard si package/beta es linux_arm64_beta_*;
-#     el guard de pocknix-steam-channel no revierte ese canal; nuevo pocknix-deckard-seed que siembra
-#     el cliente Deckard (deckard-steam-rel de holo-packages.steamos.cloud) sobre el árbol Steam.
-#     Sustituye los hot-patches del 27/12 en la Portal (bks .bak-20261227).
-pkgrel=87
+# -80 (13/12/2026): reparar los enlaces ~/.steam si el bake no los copio.
+pkgrel=81
 pkgdesc="Native ARM64 Steam Big Picture (gamescope) for the RP6 — installer + launcher"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
@@ -24,14 +21,12 @@ source=('pocknix-steam-install' 'pocknix-steam' 'pocknix-steam-splash' 'pocknix-
         'proton-toolmanifest.vdf'
         'pocknix-proton-prep' 'pocknix-proton-prep.service' 'fix-compat-mapping.py'
         'pocknix-proton' 'pocknix-proton-wrapper' 'fex-profiles.json'
-        'pocknix-guestos-mount' 'pocknix-guestos.service' 'graphics_provider.json'
-        'pocknix-deckard-seed')
+        'pocknix-guestos-mount' 'pocknix-guestos.service' 'graphics_provider.json')
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 "${srcdir}/pocknix-steam-install" "${pkgdir}/usr/bin/pocknix-steam-install"
-  install -Dm755 "${srcdir}/pocknix-deckard-seed"  "${pkgdir}/usr/bin/pocknix-deckard-seed"
   install -Dm755 "${srcdir}/pocknix-steam"         "${pkgdir}/usr/bin/pocknix-steam"
   install -Dm755 "${srcdir}/pocknix-steam-splash"  "${pkgdir}/usr/lib/pocknix/pocknix-steam-splash"
   install -Dm644 "${srcdir}/pocknix-steam-channel" "${pkgdir}/usr/lib/pocknix/pocknix-steam-channel"

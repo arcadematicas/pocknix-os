@@ -230,7 +230,6 @@
 
 			power-role = "dual";
 			data-role = "dual";
-			try-power-role = "sink";
 
 			ports {
 				#address-cells = <1>;
@@ -248,7 +247,7 @@
 					reg = <1>;
 
 					pmic_glink_ss_in: endpoint {
-						remote-endpoint = <&usb_dp_qmpphy_out>;
+						remote-endpoint = <&redriver_ss_out>;
 					};
 				};
 
@@ -958,6 +957,37 @@
 		awinic,sync-flag;
 		sound-name-prefix = "SPK_R";
 	};
+
+	typec_mux_redriver: typec-mux@1c {
+		compatible = "onnn,nb7vpq904m";
+		reg = <0x1c>;
+
+		vcc-supply = <&vreg_l15b_1p8>;
+
+		retimer-switch;
+		orientation-switch;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				redriver_ss_out: endpoint {
+					remote-endpoint = <&pmic_glink_ss_in>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				redriver_ss_in: endpoint {
+					remote-endpoint = <&usb_dp_qmpphy_out>;
+				};
+			};
+		};
+	};
 };
 
 &iris {
@@ -974,10 +1004,6 @@
 
 &mdss_dp0 {
 	status = "okay";
-};
-
-&mdss_dp0_out {
-	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000 8100000000>;
 };
 
 &mdss_dsi0 {
@@ -1488,7 +1514,6 @@
 };
 
 &usb {
-	mode-switch;
 	status = "okay";
 };
 
@@ -1502,7 +1527,7 @@
 };
 
 &usb_dp_qmpphy_out {
-	remote-endpoint = <&pmic_glink_ss_in>;
+	remote-endpoint = <&redriver_ss_in>;
 };
 
 &usb_dwc3_hs {
@@ -1531,10 +1556,4 @@
 	rtc_offset: rtc-offset@72 {
 		reg = <0x72 0x4>;
 	};
-};
-
-&remoteproc_cdsp {
-	firmware-name = "qcom/sm8750/ayn/odin3/cdsp.mbn",
-			"qcom/sm8750/ayn/odin3/cdsp_dtb.mbn";
-	status = "okay";
 };
