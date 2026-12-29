@@ -1,4 +1,5 @@
 # Notas de pocknix sobre el plugin vendido "Panel de Control"
+- **v0.119.1** (release `panel-de-control-v0.119.1`, publicada el 2026-12-26), re-vendorizada el 29/12 desde `Panel.de.Control.zip`; `mako.py` cambia (nuevo `_lossless_launcher` + `profile_games`/`lossless_blocked`) y el parche ARM MAKO sigue aplicando limpio (con offsets); anclajes de `pocknix-panel-control-patch` verificados (power bridge, coercion 4->5, auto-updater).
 - **v0.118.1** (release `panel-de-control-v0.118.1`, publicada el 2026-12-22 22:48 UTC), re-vendorizada el 23/12 desde `Panel.de.Control.zip`; `py_modules/upscalers/mako.py` IDENTICO al de 0.116 (diff 0), asi que el parche ARM MAKO (172 lineas, restaurado en pocknix-system-overlay -21) sigue aplicando limpio. El PR upstream #1524 (Renderer aarch64 en hosts ARM) SIGUE abierto sin mergir: la integracion ARM es nuestra via overlay.
 - **v0.116.0** (release `panel-de-control-v0.116.0`, publicada el 2026-12-21), re-vendorizada el 22/12 desde `Panel.de.Control.zip`; parche ARM MAKO rebasado a `mako.py` de 0.116 (LSFG4/shaders 5.9 desactivados en ARM, motor 5 ARM 5.0.0 intacto).
 

@@ -77,7 +77,13 @@ pkgver=0.1.0
 #     no cambia de comportamiento. OJO: el "93" viejo local (re-vendor Panel 0.119.1 con loader
 #     v3.3.1, sin publicar) quedó en ~/backups/pocknix-os-rollback-20261227/; su reprise, si se
 #     hace, será el 94.
-pkgrel=93
+# 94 (29/12/2026): re-vendor Hooandee Panel de Control 0.119.1 (release 26/12,
+#     panel-de-control-v0.119.1). mako.py cambia (nuevo _lossless_launcher +
+#     profile_games/lossless_blocked) y el parche ARM MAKO sigue aplicando limpio
+#     (con offsets); anclajes de pocknix-panel-control-patch verificados
+#     (power bridge, coercion 4->5, auto-updater). Cambios upstream: wats TDP en
+#     Steam Deck/ROG/Ally/Legion, Auto-TDP, jsaux_pixel sleep_guard, plugin_copies.
+pkgrel=94
 pkgdesc="Decky Loader (arm64 nativo) + CalvOS Control + default CSS Loader theme"
 arch=('any')
 url="https://github.com/shuuri-labs/pocknix-os"
