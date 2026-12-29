@@ -18,8 +18,9 @@ As any Arch user knows, rolling updates can mean unexpected breakage, so staying
 - **Performance tuned.** Almost all of the graphics and display stack is recompiled with SoC-specific tuning, and Pocknix runs the ROCKNIX kernel with some key additions:
   - **The gaming-focused `scx_lavd` CPU scheduler**, enabled by default, for smooth, consistent frame pacing.
   - **UHS-I SDR104 microSD support** ported from Armbian's downstream `sdhci-msm` driver, lifting microSD reads from ~13 MB/s to ~85 MB/s on SM8550 devices.
-- **Real sleep and wake.** Suspend/resume works, but is still **experimental on SM8550 devices**.
-- **Plasma Mobile rather than regular Plasma**, for a touch-optimized desktop experience that suits these small screens better than Plasma Desktop. For those who want it, the ability to switch desktop mode to a full Plasma Desktop session will be added in a coming update.
+- **Real sleep and wake.** Suspend/resume works, but is still **experimental on SM8550 devices**. On SM8750 the `kernel-next` branch (Linux 7.3.11) ships **s2idle by default** with button and RTC wake.
+- **Gyroscope and accelerometer** on SM8750 (Qualcomm Sensor Core via `hexagonrpcd` + `libssc` + InputPlumber's SSC driver), exposed to Steam Input as a Steam Deck Controller.
+- **KDE Plasma 6 desktop**, with Plasma Mobile for a touch-optimized experience and a full Plasma Desktop session available (the SM8750 images ship Plasma Desktop).
 - **Mutable.** The root filesystem is writeable, and advanced users can switch to rolling mode for a full rolling Arch experience.
 - **Per-game performance settings**, including the ability to swap in different Turnip driver versions per game. Per-game configs can be exported as JSON files and shared with other Pocknix users.
 - **Package-based updates for fast iteration.** SteamOS on ARM is still very young and iterating quickly. Pocknix is built with this in mind: rather than full images, updates are delivered through `pacman`, so components can be updated or swapped out at bleeding-edge cadence.
@@ -36,7 +37,15 @@ As any Arch user knows, rolling updates can mean unexpected breakage, so staying
 | AYN Odin 2 Mini | SM8550 | ✅ Supported |
 | AYN Thor | SM8550 | 🧪 Beta |
 | Retroid Pocket Nova | SM8550 | 🧪 Beta |
-| AYN Odin 3 | SM8750 | 🚧 In progress |
+| **AYN Odin 3** | SM8750 | ✅ Supported |
+| **AYN Odin 3 Portal** | SM8750 | ✅ Supported |
+| **KONKR Pocket FIT Elite** | SM8750 | ✅ Supported |
+
+One image per SoC family: the SM8750 image/kernel serves the AYN Odin 3, the AYN Odin 3 Portal
+and the KONKR Pocket FIT Elite (the board is picked at boot from `/proc/device-tree/model`).
+The device trees in this fork also cover SM8250 boards (Retroid Pocket Mini/Mini V2, Thor Lite,
+MANGMI Pocket Max, RP5/Flip 2 Visionox variants) and SM8550 boards (AYN Thor, AYANEO Pocket
+family).
 
 ## How to install
 
