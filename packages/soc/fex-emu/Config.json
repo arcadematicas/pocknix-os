@@ -24,7 +24,7 @@
   },
   "ThunksDB": {
     "Vulkan": 0,
-    "GL": 0,
+    "GL": 1,
     "EGL": 0,
     "drm": 0,
     "WaylandClient": 0,
