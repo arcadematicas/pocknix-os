@@ -93,13 +93,26 @@ read_pkglist() {
 
 # --- chroot mount/teardown (idempotent) ------------------------------------
 chroot_mount() {
-  local root="$1"
+  local root="$1" d
   # Bind the chroot root onto itself so '/' is a real mount point: mkinitcpio's
   # autodetect hook runs `findmnt -T /` and fails on a plain directory root
   # ("failed to detect root filesystem") when installing the ALARM kernel.
   mount --bind "${root}" "${root}"
-  mount --bind /dev      "${root}/dev"
-  mount --bind /dev/pts  "${root}/dev/pts"
+  # /dev: se bindean los nodos sueltos en vez del devtmpfs entero. En el kernel 7.4
+  # (CachyOS, PC 30/12/2026) montar CUALQUIER cosa dentro de un bind de devtmpfs falla
+  # con ENOSPC en move_mount() — la victima era el devpts del chroot:
+  #   mount: .../pkgbuild-root-sm8750/dev/pts: move_mount() ha fallado:
+  #          No queda espacio en el dispositivo.
+  # Los binds de nodo y un devpts propio viven en el fs del chroot y funcionan.
+  mkdir -p "${root}/dev/pts" "${root}/dev/shm"
+  for d in null zero full random urandom tty; do
+    [ -e "/dev/${d}" ] || continue
+    [ -e "${root}/dev/${d}" ] || : > "${root}/dev/${d}" 2>/dev/null || true
+    mount --bind "/dev/${d}" "${root}/dev/${d}"
+  done
+  mount -t devpts devpts "${root}/dev/pts" -o ptmxmode=0666,mode=0620
+  ln -sfn pts/ptmx "${root}/dev/ptmx" 2>/dev/null || true
+  mount -t tmpfs tmpfs   "${root}/dev/shm"
   mount -t proc  proc    "${root}/proc"
   mount -t sysfs sys     "${root}/sys"
   mount -t tmpfs tmpfs   "${root}/run"
@@ -133,11 +146,14 @@ chroot_resolv() {
   fi
 }
 chroot_umount() {
-  local root="$1"
-  # Unmount the root bind first (it is the innermost mount), then the rest.
-  mountpoint -q "${root}" && umount -lf "${root}" || true
-  for m in run sys proc dev/pts dev; do
-    mountpoint -q "${root}/${m}" && umount -lf "${root}/${m}" || true
+  local root="$1" m t
+  # Recursivo y perezoso: cubre el bind de la raiz, los binds de nodos de /dev, devpts,
+  # dev/shm, run, sys y proc. Idempotente si algo no llego a montarse.
+  umount -Rl "${root}" 2>/dev/null || true
+  # Restos de esquemas anteriores (bind del /dev entero).
+  for m in run sys proc dev/pts dev ""; do
+    t="${root}${m:+/$m}"
+    mountpoint -q "${t}" && umount -lf "${t}" 2>/dev/null || true
   done
 }
 
