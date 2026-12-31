@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 31 Dec 2026 00:33:59 -0500
+Subject: [PATCH] ASoC: qcom: sc8280xp: limit the headphone gain to 0 dB
+
+The RX macro digital gain goes up to +40 dB and the WCD938x and WCD939x
+headphone amplifier up to +6 dB. Nothing keeps a mixer or a restored
+state from playing that into someone's ears.
+
+Limit both to 0 dB, as sm8250 does. The profiles set the same values.
+
+Signed-off-by: virtudude <virtudude@protonmail.com>
+---
+ sound/soc/qcom/sc8280xp.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+Rebased a 7.3.11 (pocknix, 31/12/2026): en 7.4 de armada el caso
+RX_CODEC_DMA_RX_0 no existia en sc8280xp_snd_init y el parche lo anadia
+entero; nuestro stack ya tiene 2606 (cap de RX_RX0/RX_RX1 Digital a 84
+solo en maquinas ayn,odin3/portal). Se amplía ese bloque con RX_RX2 y el
+amplificador de auriculares HPHL/HPHR (20 = 0 dB), dentro del mismo
+check de maquina: en el Odin 3 el resultado es identico al de armada y
+no se duplican labels de case. snd_soc_limit_volume con control
+inexistente es un no-op (dev_dbg), asi que los limites van tal cual.
+---
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -206,11 +206,17 @@
+ 		 * With the WCD939x compander in the path the PA gain no
+ 		 * longer sets the level; the useful volume is this digital
+ 		 * control, and full scale (124, +40 dB) clips hard.
++		 *
++		 * The headphone path goes up to +40 dB in the RX macro and
++		 * +6 dB in the amplifier. Stop both at 0 dB, as sm8250 does.
+ 		 */
+ 		if (of_machine_is_compatible("ayn,odin3") ||
+ 		    of_machine_is_compatible("ayn,odin3portal")) {
+ 			snd_soc_limit_volume(card, "RX_RX0 Digital Volume", 84);
+ 			snd_soc_limit_volume(card, "RX_RX1 Digital Volume", 84);
++			snd_soc_limit_volume(card, "RX_RX2 Digital Volume", 84);
++			snd_soc_limit_volume(card, "HPHL Volume", 20);
++			snd_soc_limit_volume(card, "HPHR Volume", 20);
+ 		}
+ 		break;
+ 	case DISPLAY_PORT_RX_0:
