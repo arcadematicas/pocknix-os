@@ -63,11 +63,56 @@ Upstream-Status: Pending
  drivers/gpu/drm/msm/dp/dp_display.c | 13 +++++++++++++
  1 file changed, 13 insertions(+)
 
-diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
-index a26f5d8..2af3020 100644
+Rebased a 7.2 (pocknix, 31/12/2026): en 7.2 no existe el rework MST de 7.4
+(msm_dp_display_atomic_disable/..._post_disable con notify_disable ya extraido);
+el wait de audio vive inline en msm_dp_display_disable(). Se extrae a
+msm_dp_display_audio_notify_disable() (mismo cuerpo que 7.4, con el
+audio_enabled=false dentro) y se llama desde msm_dp_display_disable() y desde
+msm_dp_bridge_atomic_disable() ANTES de msm_dp_ctrl_push_idle(), que es el
+equivalente de 7.2 del movimiento que hace este parche alli.
+---
 --- a/drivers/gpu/drm/msm/dp/dp_display.c
 +++ b/drivers/gpu/drm/msm/dp/dp_display.c
-@@ -1572,6 +1572,14 @@ void msm_dp_display_atomic_disable(struct msm_dp *dp)
+@@ -642,14 +642,14 @@
+ 	return 0;
+ }
+ 
+-static int msm_dp_display_disable(struct msm_dp_display_private *dp)
++/*
++ * Report the audio jack unplug and wait for an open stream to close.
++ * Called while the main link still carries frames, and again for a
++ * stream that starts after the link went idle.
++ */
++static void msm_dp_display_audio_notify_disable(struct msm_dp_display_private *dp,
++						 struct msm_dp *msm_dp_display)
+ {
+-	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+-
+-	if (!msm_dp_display->power_on)
+-		return 0;
+-
+-	/* wait only if audio was enabled */
+ 	if (msm_dp_display->audio_enabled) {
+ 		/* signal the disconnect event */
+ 		msm_dp_display_handle_plugged_change(msm_dp_display, false);
+@@ -659,6 +659,16 @@
+ 	}
+ 
+ 	msm_dp_display->audio_enabled = false;
++}
++
++static int msm_dp_display_disable(struct msm_dp_display_private *dp)
++{
++	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
++
++	if (!msm_dp_display->power_on)
++		return 0;
++
++	msm_dp_display_audio_notify_disable(dp, msm_dp_display);
+ 
+ 	if (dp->link->sink_count == 0) {
+ 		/*
+@@ -1416,6 +1426,14 @@
  
  	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
  
@@ -77,20 +122,8 @@ index a26f5d8..2af3020 100644
 +	 * DisplayPort stream whose audio engine is still enabled, after waiting
 +	 * for about 500 ms.
 +	 */
-+	msm_dp_display_audio_notify_disable(msm_dp_display);
++	msm_dp_display_audio_notify_disable(msm_dp_display, dp);
 +
- 	/*
- 	 * If .atomic_enable() bailed out - link training failure is the common
- 	 * case - the mainlink was never brought up and ->power_on stayed false.
-@@ -1623,6 +1631,11 @@ void msm_dp_display_atomic_post_disable(struct msm_dp *dp)
- 		msm_dp_hpd_unplug_handle(msm_dp_display);
- 	}
+ 	msm_dp_ctrl_push_idle(msm_dp_display->ctrl);
+ }
  
-+	/*
-+	 * Normally done in .atomic_disable() already. A stream that started
-+	 * after that, on the idle link, must still close before the
-+	 * controller is turned off.
-+	 */
- 	msm_dp_display_audio_notify_disable(msm_dp_display);
- 
- 	msm_dp_display_disable(msm_dp_display, msm_dp_display->panel);
