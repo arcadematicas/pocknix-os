@@ -46,7 +46,7 @@ pkgver=7.3.11
 # 2126-2129 DPU (MERGE_3D command mode, flip event tras vblank, -EINVAL sin SSPP), 2128 typec
 # mux array init, 2130-2132 brightness-levels helper + icna35xx backlight lineal + frame-length
 # serializado, 2133 iris SM8750 core on, 2609 q6asm-dai periods.
-pkgrel=4
+pkgrel=5
 pkgdesc="SM8750 kernel (stock ${pkgver} + ROCKNIX patch stack, SoC board dtbs) — packaged from 'make kernel' output"
 arch=('aarch64')
 url="https://github.com/shuuri-labs/pocknix-os"
