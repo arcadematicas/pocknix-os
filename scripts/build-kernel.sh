@@ -84,7 +84,11 @@ install_dts() {
   # Register exactly the dts files the SoC tree ships (whatever their prefix —
   # the boot image carries ALL of them; the qcom ABL selects by board id, which
   # is what lets one SoC kernel package serve every device on that SoC).
-  local mk="${KSRC}/arch/arm64/boot/dts/qcom/Makefile" dts name
+  local mk="${KSRC}/arch/arm64/boot/dts/qcom/Makefile" dts name ndts=0
+  for dts in "${KERNEL_DIR}"/dts/qcom/*.dts; do [ -f "${dts}" ] && ndts=$((ndts+1)); done
+  if [ "${ndts}" -eq 0 ]; then
+    die "kernel/${SOC}/dts/qcom has no .dts — wrong branch checked out? (los dtbs de la Portal/Odin 3 faltarian)"
+  fi
   for dts in "${KERNEL_DIR}"/dts/qcom/*.dts; do
     [ -f "${dts}" ] || continue
     name="$(basename "${dts}" .dts)"
@@ -354,6 +358,16 @@ stage_dtbs() {
     fi
   done
   [ "${n}" -gt 0 ] || die "no dtbs staged — ${KERNEL_DIR}/dts ships no .dts files?"
+  # Guard: el numero de dtbs staged (shipped + extra) debe igualar .dts + 1 extra.
+  # Un build a medias (p.ej. checkout de rama mientras corre) dejo 1 dtb y dejo /flash sin
+  # el dtb de la Portal -> no arrancaba. Si no cuadra, falla aqui en vez de empaquetar.
+  local nshipped=0 ndts=0
+  for dts in "${KERNEL_DIR}"/dts/*/*.dts; do [ -f "${dts}" ] && ndts=$((ndts+1)); done
+  nshipped=$(ls "${KBUILD}/out/dtbs/" 2>/dev/null | wc -l)
+  if [ "${nshipped}" -lt "${ndts}" ]; then
+    die "staged ${nshipped} dtbs pero kernel/${SOC}/dts tiene ${ndts} .dts — build incompleto; no empaquetar"
+  fi
+  log "  dtbs staged: ${nshipped} (esperados >= ${ndts} + extra)"
 }
 
 stage() {
